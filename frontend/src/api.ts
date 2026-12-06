@@ -1094,7 +1094,8 @@ export interface Settings {
   calendar_show_done_tasks?: boolean  // keep completed tasks on the calendar (default hidden)
   // Whether the month grid fits the pane ('fixed': six equal week rows, a busy
   // day collapsing into "+N more") or grows to its busiest day and scrolls
-  // ('dynamic', the default and what the grid did before this was settable).
+  // ('dynamic', what the grid did before this was settable). Absent means
+  // 'fixed', the default since 2026-12-06.
   calendar_fit?: CalendarFit
   // The IANA zone this account authors times in. The app writes non-all-day
   // events as floating local wall time, which names no instant on its own, so

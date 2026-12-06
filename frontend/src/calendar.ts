@@ -355,16 +355,21 @@ export function dragBody(
 // A month cell used to size itself to whatever it held: `.cal-cell` carries a
 // min-height and the grid's rows are `auto`, so one day with four chips and a
 // "+N more" button made its whole week taller than the quiet weeks around it,
-// and the six rows together outgrew the pane. That is `dynamic`, and it stays
-// the default. `fixed` splits the pane evenly between the six weeks instead, so
-// the month always draws the same shape and a busy day collapses into "+N more"
-// rather than stretching its row.
+// and the six rows together outgrew the pane. That is `dynamic`. `fixed` splits
+// the pane evenly between the six weeks instead, so the month always draws the
+// same shape and a busy day collapses into "+N more" rather than stretching its
+// row.
+//
+// `fixed` is the default since 2026-12-06. Once the month's drawing took 52px
+// of the header, a dynamic month scrolled at ordinary desktop heights, and the
+// owner chose a month that fits the window over busy weeks that grow. A phone
+// is unaffected: `fixed` never applies there (see CalendarView's `fitted`).
 
 export type CalendarFit = 'dynamic' | 'fixed'
 
-/** The shape the grid has always had, and what an account gets until it says
- *  otherwise. */
-export const DEFAULT_CALENDAR_FIT: CalendarFit = 'dynamic'
+/** What an account gets until it says otherwise: the month fitted to the
+ *  window. An account that chose `dynamic` keeps it. */
+export const DEFAULT_CALENDAR_FIT: CalendarFit = 'fixed'
 
 // Settings are a JSON blob a user can hand-edit, so the stored value is
 // re-validated on the way in rather than trusted (same as isTimeFormat).

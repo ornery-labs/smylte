@@ -56,13 +56,20 @@ const CELL_MAX = 4
  * because most cells hold no chip to measure; every chip is the same height, so
  * any of them answers for all.
  *
+ * `chipFallback` is a chip height measured earlier, for when no chip is on the
+ * page: a month whose every day is over the cap renders none, and with nothing
+ * to measure the cap would stay at its last answer even after the window grew
+ * back. A chip's height does not depend on the window, only on the font and
+ * text size.
+ *
  * Exported for calendar-page.browser.test.tsx, which measures it.
  */
-export function measureCells(root: HTMLElement | null): number | null {
+export function measureCells(root: HTMLElement | null, chipFallback: number | null = null): number | null {
   const cell = root?.querySelector('.cal-cell') as HTMLElement | null
   const head = cell?.querySelector('.daynum') as HTMLElement | null
-  const chip = root?.querySelector('.cal-ev, .cal-task') as HTMLElement | null
-  if (!cell || !head || !chip) return null
+  const chipEl = root?.querySelector('.cal-ev, .cal-task') as HTMLElement | null
+  const chip = chipEl ? chipEl.getBoundingClientRect().height : chipFallback
+  if (!cell || !head || chip === null) return null
   const cs = getComputedStyle(cell)
   const hs = getComputedStyle(head)
   return cellCapacity({
@@ -71,7 +78,7 @@ export function measureCells(root: HTMLElement | null): number | null {
     // The date's margin box: a margin under it (Field notes keeps 2px there)
     // is room the chips cannot have.
     head: head.getBoundingClientRect().height + (parseFloat(hs.marginTop) || 0) + (parseFloat(hs.marginBottom) || 0),
-    chip: chip.getBoundingClientRect().height,
+    chip,
     gap: parseFloat(cs.rowGap) || 0,
   })
 }
@@ -604,6 +611,17 @@ export function CalendarView({ onExpire, sideCollapsed, onToggleSide,
   const fitted = fit === 'fixed' && !isMobile
   const scrollRef = useRef<HTMLDivElement>(null)
   const [capacity, setCapacity] = useState(CELL_MAX)
+  // The last chip height seen, for `measureCells` to fall back on when the
+  // month shows no chip at all.
+  const chipSeen = useRef<number | null>(null)
+  const remeasure = (el: HTMLElement | null) => {
+    const chip = el?.querySelector('.cal-ev, .cal-task')
+    if (chip) chipSeen.current = chip.getBoundingClientRect().height
+    const next = measureCells(el, chipSeen.current)
+    // null is "nothing to measure yet" — keep the last usable answer rather
+    // than blanking every cell (which is also what jsdom always reports).
+    if (next !== null) setCapacity((prev) => (prev === next ? prev : next))
+  }
 
   // Re-measured after every render — the cap has to answer to a month change, a
   // font change and a text-size change alike, and none of those resizes the
@@ -615,24 +633,22 @@ export function CalendarView({ onExpire, sideCollapsed, onToggleSide,
       setCapacity((prev) => (prev === CELL_MAX ? prev : CELL_MAX))
       return
     }
-    const next = measureCells(scrollRef.current)
-    // null is "nothing to measure yet" — keep the last usable answer rather
-    // than blanking every cell (which is also what jsdom always reports).
-    if (next !== null) setCapacity((prev) => (prev === next ? prev : next))
+    remeasure(scrollRef.current)
   })
 
   // A window resize changes the pane without re-rendering anything, so the
-  // effect above would never hear about it.
+  // effect above would never hear about it. Keyed on the grid being there as
+  // well as on `fitted`: the calendars load after the first render, and an
+  // observer set up then found no `.cal-scroll` and was never set up again, so
+  // a resize went unmeasured until something else re-rendered the view.
+  const hasGrid = visibleCals.length > 0
   useEffect(() => {
     const el = scrollRef.current
     if (!fitted || !el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => {
-      const next = measureCells(el)
-      if (next !== null) setCapacity((prev) => (prev === next ? prev : next))
-    })
+    const ro = new ResizeObserver(() => remeasure(el))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [fitted])
+  }, [fitted, hasGrid])
   const calApi = {
     create: (name: string, color?: string | null) => guard(() => api.createCalendar(name, color)),
     update: (id: string, body: { name?: string; color?: string | null }) =>

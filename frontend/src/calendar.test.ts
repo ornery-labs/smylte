@@ -421,7 +421,7 @@ describe('bucketTasksByDay', () => {
 
 describe('calendar fit', () => {
   it('round-trips between the two shapes', () => {
-    expect(DEFAULT_CALENDAR_FIT).toBe('dynamic')
+    expect(DEFAULT_CALENDAR_FIT).toBe('fixed')
     expect(nextCalendarFit('dynamic')).toBe('fixed')
     expect(nextCalendarFit(nextCalendarFit('dynamic'))).toBe('dynamic')
     // A catalogue KEY, not the text: the label is shown in whatever language

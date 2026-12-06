@@ -259,8 +259,8 @@ export function App() {
   // it is opted in (see the SettingsPatch comment for why this one is inverted).
   const [calTaskLists, setCalTaskLists] = useState<string[]>([])
   const [calShowDone, setCalShowDone] = useState(false)
-  // Whether the month grid fits the pane or grows to its busiest day. Dynamic is
-  // what the grid has always done, so an account that never chose keeps it.
+  // Whether the month grid fits the pane or grows to its busiest day. Fixed is
+  // the default (calendar.ts says why); a stored choice wins over it.
   const [calFit, setCalFit] = useState<CalendarFit>(DEFAULT_CALENDAR_FIT)
   // How long a login lasts. Null means the deployment's own SMYLTE_SESSION_TTL,
   // which is what this used to be the only way to set.

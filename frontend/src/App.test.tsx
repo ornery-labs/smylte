@@ -743,27 +743,28 @@ describe('<App> calendar window setting', () => {
     return screen.getByRole('button', { name: 'Fixed or dynamic calendar grid' })
   }
 
-  it('opens on the shape the grid has always had, and cycles', async () => {
+  it('opens on the month fitted to the window, and cycles', async () => {
     const row = await open()
+    expect(row).toHaveTextContent('Fixed')
+    await userEvent.click(row)
     expect(row).toHaveTextContent('Dynamic')
+    await waitFor(() => expect(m.putSettings).toHaveBeenCalledWith({ calendar_fit: 'dynamic' }))
     await userEvent.click(row)
     expect(row).toHaveTextContent('Fixed')
-    await waitFor(() => expect(m.putSettings).toHaveBeenCalledWith({ calendar_fit: 'fixed' }))
-    await userEvent.click(row)
-    expect(row).toHaveTextContent('Dynamic')
-    expect(m.putSettings).toHaveBeenLastCalledWith({ calendar_fit: 'dynamic' })
+    expect(m.putSettings).toHaveBeenLastCalledWith({ calendar_fit: 'fixed' })
   })
 
   it('restores a stored choice', async () => {
-    m.getSettings.mockResolvedValue({ calendar_fit: 'fixed' })
-    await waitFor(async () => expect(await open()).toHaveTextContent('Fixed'))
+    // An account that chose dynamic keeps it after the default moved to fixed.
+    m.getSettings.mockResolvedValue({ calendar_fit: 'dynamic' })
+    await waitFor(async () => expect(await open()).toHaveTextContent('Dynamic'))
   })
 
-  it('falls back to dynamic when the stored value is junk', async () => {
+  it('falls back to fixed when the stored value is junk', async () => {
     // Hand-editable blob: an unknown token degrades to the shipped shape rather
     // than reaching the grid as a class nothing styles.
     m.getSettings.mockResolvedValue({ calendar_fit: 'squeeze' } as never)
-    expect(await open()).toHaveTextContent('Dynamic')
+    expect(await open()).toHaveTextContent('Fixed')
   })
 })
 

@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { cdp, server } from 'vitest/browser'
 import { CalendarView, measureCells } from './components/CalendarView'
-import type { CalendarFit } from './calendar'
+import { DEFAULT_CALENDAR_FIT, type CalendarFit } from './calendar'
 import { DataProvider } from './data'
 import { I18nProvider } from './i18n'
 import { applyDesign } from './appearance'
@@ -423,5 +423,69 @@ describe('the page\'s top', () => {
     expect(svg.hasAttribute('data-frame'), 'the clock runs').toBe(false)
     const [f1, f2, f3] = [...svg.querySelector('g.dm-line')!.querySelectorAll('path')].map((p) => getComputedStyle(p).visibility)
     expect([f1, f2, f3]).toEqual(['visible', 'hidden', 'hidden'])
+  })
+
+  // The drawing makes the header 52px taller (126 against 74 at 1440px), and a
+  // dynamic month's busy weeks grow as well, so the default month scrolled at
+  // ordinary desktop heights. The default now fits the month to the window:
+  // with the drawing drawn and every day busy, nothing scrolls.
+  it.each([[1920, 950], [1440, 790], [1366, 660], [1280, 700], [1024, 660]])(
+    'fits a busy month with its drawing in a %ix%i window, by default',
+    async (w, h) => {
+      const now = new Date()
+      const busy: CalEvent[] = []
+      for (let d = 1; d <= 28; d++) {
+        const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+        for (let k = 0; k < 5; k++) {
+          const uid = `busy-${d}-${k}`
+          busy.push({
+            uid, id: uid, recurrence_id: null, is_recurring: false, calendar: '/c1/',
+            summary: `Meeting ${k}`, description: null, location: null,
+            start: `${day}T1${k}:00:00`, start_is_date: false, end: `${day}T1${k}:30:00`, end_is_date: false,
+            duration: null, all_day: false, status: null, busy: true, notify_minutes_before: null,
+            tags: [], has_rrule: false, href: `/c1/${uid}.ics`, etag: '"1"',
+          })
+        }
+      }
+      m.events.mockResolvedValue(busy)
+      await mountAt(w, h, { fit: DEFAULT_CALENDAR_FIT })
+      await drawn()
+      const scroll = document.querySelector<HTMLElement>('.cal-scroll')!
+      expect(document.querySelectorAll('.cal-more').length, 'the busy days say how many are hidden').toBeGreaterThan(0)
+      expect(scroll.scrollHeight - scroll.clientHeight, 'the month scrolls').toBeLessThanOrEqual(0)
+      expect(rect(document.querySelector('.cal-drawing')!).height, 'the drawing shrank').toBeGreaterThan(80)
+    })
+
+  // Two faults, either of which kept the chips away. A month whose every day is
+  // over the cap shows no chip at all, which left the cap nothing to measure;
+  // and the resize observer was never set up when the calendars loaded after
+  // the first render (as they do here), so a resize was not measured at all.
+  it('brings the chips back when a window too short for any grows', async () => {
+    const now = new Date()
+    const busy: CalEvent[] = []
+    for (let d = 1; d <= 31; d++) {
+      const date = new Date(now.getFullYear(), now.getMonth(), d)
+      if (date.getMonth() !== now.getMonth()) break
+      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      for (let k = 0; k < 5; k++) {
+        const uid = `full-${d}-${k}`
+        busy.push({
+          uid, id: uid, recurrence_id: null, is_recurring: false, calendar: '/c1/',
+          summary: `Meeting ${k}`, description: null, location: null,
+          start: `${day}T1${k}:00:00`, start_is_date: false, end: `${day}T1${k}:30:00`, end_is_date: false,
+          duration: null, all_day: false, status: null, busy: true, notify_minutes_before: null,
+          tags: [], has_rrule: false, href: `/c1/${uid}.ics`, etag: '"1"',
+        })
+      }
+    }
+    m.events.mockResolvedValue(busy)
+    await mountAt(1366, 560, { fit: 'fixed' })
+    await drawn()
+    await frames(5)
+    const inMonth = () => [...document.querySelectorAll('.cal-cell:not(.dim) .cal-ev')].length
+    expect(inMonth(), 'the short window still shows chips in this month').toBe(0)
+    await viewport(1920, 1100)
+    await frames(10)
+    expect(inMonth(), 'the chips did not come back').toBeGreaterThan(0)
   })
 })

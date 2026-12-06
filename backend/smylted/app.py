@@ -945,8 +945,8 @@ class SettingsPatch(BaseModel):
     # How the month grid sizes itself. "fixed" splits the pane evenly between the
     # six week rows, so a busy day collapses into "+N more" rather than
     # stretching its whole week; "dynamic" grows each row to its busiest day and
-    # scrolls. Absent means dynamic, which is what the grid did before this was
-    # settable.
+    # scrolls. Absent means the client's default, which is fixed (it was dynamic
+    # until 2026-12-06).
     calendar_fit: Literal["dynamic", "fixed"] | None = None
     # The IANA zone this account authors times in. The app writes non-all-day
     # events as FLOATING local wall time (`DTSTART:20260810T090000`), which

@@ -138,8 +138,8 @@ describe('the calendar month grid', () => {
     // 157.7 and the grid scrolled 208px sideways.
     //
     // The rule existed already — under `.cal-scroll.fixed`, which needs
-    // `fit === 'fixed'` while the shipped default is `dynamic`, so it reached
-    // almost nobody. This pins it on the BASE rule, where every month grid gets
+    // `fit === 'fixed'` while the shipped default was then `dynamic`, so it
+    // reached almost nobody. This pins it on the BASE rule, where every month grid gets
     // it.
     const grid = ruleFor('.cal-grid')
     expect(grid, '.cal-grid is gone from app.css').not.toBe('')
