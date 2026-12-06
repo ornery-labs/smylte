@@ -218,23 +218,145 @@ process:
 2.5 → 1.3 → 1.4 → 1.5 (with 5.1); 4.2 after 2.1; 3.5 after 4.2. 5.2 any time
 after 5.1. 6 and 7 last.
 
-### M1 · Your data (L)
-
-- Export: `.ics` per calendar and list, and an everything zip. The Android save
-  bridge carries text only (`frontend/src/android.ts`), so the zip needs a
-  binary path.
-- Import `.ics` with a preview and a duplicate check. It needs a raw-PUT path,
-  because the create path mints a new UID and rebuilds the event
-  (`backend/smylted/sync/engine.py`), which would lose recurrences. Read the
-  upload body directly: `python-multipart` is not a dependency. CSV comes later,
-  if at all: Google Tasks has no CSV export, and Outlook's CSV is its own format.
-- Scheduled, WAL-safe backups of the Radicale collections, the sidecar tables
-  and the secrets key, to a place off the box, plus restore. The backup section
-  of `docs/DEPLOY.md` is the spec, including its restore hazards: re-sent
-  reminders, revived share links, mail suggested again.
+### M1 · Your data (XL)
 
 **Done when** a Google Calendar export imports with its repeats intact,
 Settings shows the last backup, and a restore onto a clean machine works.
+Sized XL, about 7 to 9 weeks: the first estimate was L. Export can start
+alongside M0.
+
+#### M1 decisions (approved 2026-12-06)
+
+1. **Export and backup are different things.** Export is portable: one `.ics`
+   per list and calendar, plus `app-data.json` with what has no `.ics` form (day
+   notes, day plans, habits, per-task pins, order and estimates), keyed by
+   collection id because names are not unique. It cannot be imported back.
+   Backup is a snapshot of the data directory, because a restore needs every
+   table with its hrefs unchanged (sidecar rows are keyed by href, shares by
+   slug).
+2. **Duplicates on import are matched by UID within the target.** An identical
+   copy is skipped. A changed copy is skipped by default and replaced on request.
+   No fuzzy title-and-time matching.
+3. **Imported alarms are kept as they are in M1.** Smylte reminders reach the
+   owner only through signal-bot until M2's reminder channel, so converting
+   VALARMs now would drop every alarm for anyone without it. ATTENDEE and
+   ORGANIZER are kept; Radicale does no scheduling, so nothing is sent.
+4. **Backup destinations in M1:** a folder (a mounted share, or a synced Drive
+   or Dropbox folder on a PC host) and Download in Settings. USB on the desk
+   unit is M2.
+5. **Backups are encrypted by default, with a recovery code.** The archive holds
+   `secrets.key` beside `secrets.enc`, share, display and booking tokens, and
+   the Signal token, and it lands on USB sticks and in Dropbox. A lost code makes
+   that backup useless.
+6. **A restore rotates the session secret,** which ends every session and MCP
+   grant and switches every share off (already how the credential version
+   works), **and lists the display tokens and booking links it brought back,**
+   so the owner can switch off any deleted after the backup was taken.
+
+#### A · Export
+
+- A1 `GET /api/lists/{id}/export.ics` and `/api/calendars/{id}/export.ics`
+  from a collection GET on Radicale, which merges the collection into one
+  VCALENDAR with each VTIMEZONE once (S). Not from the items cache, which
+  silently drops resources sync skipped, and not under the service lock for
+  the whole GET. Note for the test: two different definitions sharing one TZID
+  export only the first. **Done:** a series with EXDATE and an override in two
+  time zones exports as one VCALENDAR with each TZID once and the same
+  occurrences.
+- A2 `GET /api/export.zip`: one `.ics` per collection with safe unique names,
+  plus `app-data.json`, built with stdlib `zipfile` into a temp file (M).
+  **Done:** a test with two lists of the same name and a `/` in a name.
+- A3 A "Your data" section in Settings with plain `<a href download>` links (M).
+- A4 Android binary save: a bridge call `saveUrl(path, name, mime)` that has the
+  host fetch the same-origin URL with the WebView's cookie and stream it into
+  the chosen file (M). Today's bridge is text only, JSON only, 512 K characters,
+  and the download listener sends http(s) URLs to the external browser, which
+  has no session. Can wait for M2: M1's done criterion does not need it.
+- A5 Check what WebView2 and WebKitGTK do with a download; add a save-dialog
+  handler only where the default is not usable (S to M, otherwise M3).
+
+#### B · Import
+
+- B1 `ical/importer.py` (M+). Accepts an `.ics` or a zip of them, with caps on
+  entries, size and components; groups by UID so a master and its
+  RECURRENCE-ID overrides stay one resource; copies only referenced VTIMEZONEs;
+  drops METHOD and X-WR-*; mints a UID where one is missing; flags overrides with
+  no master and rules `recur.py`'s pathological-rule guard refuses. A file with
+  both events and tasks needs a calendar and a list. **Done:** anonymised
+  Google, Apple and Outlook exports split as expected and expand to the
+  occurrence lists taken from the source apps (not Smylte's own expansion).
+  Someone has to produce those fixtures.
+- B2 `engine.import_resources(collection_href, resources)` (M, plus S).
+  Looks up (collection, UID) in the cache first; PUTs new resources with
+  `If-None-Match: *`; maps Radicale's 409 `no-uid-conflict` to "duplicate (not
+  cached)"; replaces at the cached href with `If-Match` when asked; works in
+  chunks that release the service lock; then runs one sync of the collection.
+  A failed resource goes in the report and never stops the batch. **Done:**
+  importing twice creates nothing the second time, and the API answers during a
+  2,000-event import on in-process Radicale (after M0 1.1 and 5.1).
+- B3 `POST /api/import/preview` and `POST /api/import`, reading the raw body
+  (no multipart) with a 25 MiB cap on these two paths only; `limits.py` needs a
+  per-path option (M). The commit answers 202 and reports status, because a
+  large import behind the Cloudflare tunnel could pass its origin timeout.
+- B4 The Import button and preview dialog (target or new calendar, counts,
+  duplicates, warnings) and a raw-body helper in `api.ts` (M). The Android
+  file chooser needs `text/calendar` and `application/zip` in `accept` (S).
+
+#### C · Backup
+
+- C1 `backup.py` (M). In this order: take Radicale's storage read lock
+  (`.Radicale.lock`, which also works across processes), copy the collection
+  tree without `.Radicale.cache`, `VACUUM INTO` the DB on a second connection,
+  release the lock, then add the secrets, session secret, config and a manifest
+  (format version, app version, time, SHA-256 per file). The order keeps the
+  DB's items a subset of the collections, so the first sync after a restore
+  deletes nothing. Write to a temp file and rename into place. **Done:** with a
+  writer running, the archive passes `integrity_check` and its hashes match.
+- C2 Encryption with a recovery code, using `cryptography` (already a
+  dependency) (M). `AESGCM` is one-shot, so stream with chunked framing, and have
+  restore decrypt to a temp file and verify before using it.
+- C3 A fourth background loop in the app's lifespan, cancelled and awaited at
+  shutdown (M). Runs 24 h after the last success rather than at a set hour (the
+  wall-clock rules fail silently without a home time zone), keeps the last N,
+  and refuses a destination without its `.smylte-backup` marker, so an
+  unmounted stick fails instead of filling the SD card.
+- C4 `GET /api/backup/status`, `POST /api/backup/run` (202), the destination
+  setting and `GET /api/backup/download`; publishes `backup_updated`, which
+  `App.tsx` must route (an unknown event falls through to a full resync) (S).
+  Optional: a stale-backup notifier rule, like `sync_stalled`.
+- C5 Where backups may go (S to M): fixed allowed roots in M0's systemd unit
+  (`ProtectSystem=strict` and `ProtectHome=read-only` otherwise block them),
+  which also decides whether a Dropbox folder under `/home` works on a Linux PC.
+
+#### D · Restore
+
+- D1 `smylted restore ARCHIVE --data-dir DIR` (M). Empty directories only;
+  refuses a newer format, bad hashes or a wrong recovery code; writes 0600;
+  rotates the session secret; records `restored_at`; lists the display tokens
+  and booking links it brought back. Needs M0 2.3 and 4.2. **Done:** back up A,
+  restore into an empty B and start it: the old password logs in, an old session
+  gets 401, every share is off, sidecar row counts match, and the first sync
+  deletes nothing.
+- D2 On the first sweep after `restored_at`, record whatever is pending as
+  delivered without sending it (S). Setting `_last_swept` is not enough: the
+  booking rule has its own 24 h floor and ignores it.
+- D3 Update the backup section of `docs/DEPLOY.md` after M0 7.1 rewrites it
+  (S). Back up the whole DB file, never a list of tables: both existing lists
+  miss `meta`, `revoked_sessions` and `oauth_*`.
+- D4 Restore onto a second, clean machine (manual), which needs M0 4.2, 4.3 and
+  3.5 to install it.
+
+#### E · Settings
+
+- E1 "Your data" shows the last backup (time, size, destination, error), Back
+  up now, Download backup, the destination and the recovery code (M). Needs C4,
+  C2, and A4 for Android.
+
+#### Out of M1
+
+USB backups on the desk unit (M2), restore from the first-run screen (M2/M3),
+converting alarms to Smylte reminders (after M2's reminder channel), CSV, fuzzy
+duplicate matching, importing `app-data.json`, and Drive or S3 targets.
 
 ### M2 · The desk unit (XL)
 
