@@ -56,31 +56,167 @@ v1, after the unit.
 
 Sizes: S under a day, M days, L one to two weeks, XL more.
 
-### M0 · One package that runs anywhere (L)
-
-- Radicale in process. Do the spike first: Radicale is a WSGI app, and httpx
-  can call it in-process (`httpx.WSGITransport`). The risk to test is the
-  process-wide lock held across CalDAV calls (`backend/smylted/app.py`,
-  `backend/smylted/notify/scheduler.py`), now that the server would be calling
-  itself.
-- No environment file needed. Add `--host`, `--port` and `--data-dir`.
-  Generate the session secret, hook secret and DAV credentials on first start
-  and keep them in the data directory. Today startup fails without a password
-  hash, and an unset session secret is lost at every restart.
-- Take the remaining Caddy duty, trusting `X-Real-IP`, into an explicit setting.
-  The body cap, the well-known redirects and the `/internal` gate are already in
-  the app.
-- Versioned releases. The desktop updater follows a rolling `desktop-latest`
-  build of `main` (`.github/workflows/desktop-release.yml`,
-  `desktop/Smylte.Desktop/Updater.cs`), which is fine for trial installs and
-  wrong for strangers' data. Expose the version: `__version__` is still
-  `0.0.0-phase0`.
-- CI for the backend on aarch64 Linux and on Windows. Today it runs on Ubuntu
-  x86 only.
+### M0 · One package that runs anywhere (XL)
 
 **Done when** a second machine runs Smylte from a fresh checkout or package
-with no file edited by hand. This helps people trying it from source straight
-away.
+with no file edited by hand. Sized XL, about 6 to 10 weeks: the first estimate
+was L. It helps people trying Smylte from source as soon as parts land.
+
+A prototype (2026-12-06, scratch only) ran Radicale 3.7.4 inside a Python
+process:
+- smylted's `DavClient`, over `httpx.WSGITransport` with a small `REMOTE_USER`
+  wrapper, created a collection; its href was `/alice/<id>/`.
+- Mounted at `/dav`, PROPFIND returned 207 with `/dav/alice/` hrefs.
+- Radicale reads a request's body before it takes its storage lock and builds
+  the whole response before returning, so deadlock is structurally unlikely.
+  The open risk is speed: everything shares one Python process on a Pi.
+
+#### M0 decisions (approved 2026-12-06)
+
+1. **CalDAV apps sign in to `/dav` with a per-device app password** that
+   smylted checks before passing `REMOTE_USER` to Radicale. Checking the account
+   password would cost one scrypt hash on every DAV request.
+2. **Collection hrefs stay as they are.** The internal client uses an empty
+   `SCRIPT_NAME`, so stored hrefs are still `/<principal>/<id>/`, and external
+   apps keep `/dav/…`. No database rewrite, no DAVx⁵ resync. The principal stays
+   separate from the login name; a fresh install gets an opaque one.
+3. **Plain http on the home network is allowed, with a warning.** The cookie's
+   Secure flag follows the real scheme. TLS arrives with the relay.
+4. **New dependency: `a2wsgi`**, to mount Radicale (a WSGI app) in the ASGI app.
+5. **Secrets live in a file in the data directory by default**, not the OS
+   keyring, so a backup of the data directory is complete everywhere. This
+   deliberately weakens the earlier "key kept elsewhere" design.
+
+#### 0 · Safety first
+
+- 0.1 Stop the owner's Pi running M0 code early (S). `deploy/smylte-autopull.sh`
+  pulls `main` every minute, and a crash or reboot starts new code even when a
+  root migration is pending. Do M0 on a branch, or turn autopull off first.
+- 0.2 Refuse to sync, loudly, when the database has live collections but the
+  principal's storage is missing or empty (S). Discovery otherwise marks every
+  such collection deleted and purges it (`sync/engine.py`, around 175-178), so a
+  wrong `--data-dir` would tombstone everything on the first sweep.
+
+#### 1 · Radicale in process
+
+- 1.1 **Spike (M).** One `radicale.app.Application`, built from a generated
+  config (multifilesystem in the data dir, `[auth] type=remote_user`,
+  `owner_only` rights, `[web] type=none`, both error delays 0), shared by the
+  `/dav` mount and an in-process `DavClient` transport. Point the test `dav`
+  fixture at it. Stress test with a watchdog: API writes under the service lock,
+  external PUT and REPORT through `/dav`, and `sync_all`, all at once.
+  - **Go** if the stress test finishes without a hang or a storage-lock error,
+    and API p95 on a Pi stays under an agreed limit (say 1 s) during a
+    2,000-item REPORT.
+  - **No-go fallback:** Radicale as a child process smylted supervises on
+    loopback or a unix socket. Still one package, still no Caddy.
+- 1.2 Add `radicale==3.7.4` and `a2wsgi` to `backend/requirements.txt` (S).
+  Radicale's `vobject>=0.9.6` fits the 0.9.9 pin; it also pulls in pika,
+  requests, libpass and defusedxml. **Done:** `pip check` clean in a fresh venv.
+- 1.3 Mount it at `/dav` (M), after the app-password store (2.3, 2.5). The
+  wrapper sets `REMOTE_USER` only after smylted has checked credentials, and
+  drops `HTTP_X_SCRIPT_NAME`, every `HTTP_X_FORWARDED_*` and
+  `HTTP_X_REMOTE_USER`: Radicale trusts a forged `X-Script-Name`, and any
+  `X-Forwarded-*` puts it in reverse-proxy mode, which breaks a principal whose
+  name starts with "dav" (both reproduced). **Done:** an authenticated PROPFIND
+  gets 207 with `/dav/<principal>/…`; no credentials gets 401; forged headers
+  change nothing.
+- 1.4 The mount wrapper wakes the sync loop after a 2xx PUT, DELETE, MOVE,
+  MKCOL, MKCALENDAR or PROPPATCH, through `loop.call_soon_threadsafe`, never
+  taking the service lock (S). Delete `/internal/changed`, the hook secret and
+  `deploy/smylte-notify`. **Done:** a PUT through `/dav` yields an SSE `sync`
+  event within 1 s.
+- 1.5 Remove `RADICALE_URL`, `RADICALE_USER`, `RADICALE_PASSWORD` and the TCP
+  path (M: about 24 test and dev files, and `Settings` is a frozen dataclass
+  built directly in 11 tests). **Done:** no `RADICALE_URL` left, suite green.
+
+#### 2 · Data directory and first run
+
+- 2.1 `__main__.py` takes `--host` (default 127.0.0.1), `--port` (default
+  8080, which the panel expects), `--data-dir` and `--version` (M). The data
+  directory defaults to `$STATE_DIRECTORY`, then `%LOCALAPPDATA%\Smylte`, then
+  `$XDG_DATA_HOME/smylte`, and holds the DB, collections, `secrets.enc` and
+  `secrets.key`. Note `mail/secrets.py` refuses a key inside the source tree,
+  and today's default DB path is inside a checkout.
+- 2.2 Generate the session secret once, 0600, written atomically, kept in the
+  data dir (S). Remove the `mcp-dev-secret` fallback. **Done:** a session and a
+  share link survive a restart.
+- 2.3 A `users` table (id, login, password_hash, credential_id, dav_principal)
+  that the authenticator reads (M). **Done:** imported credentials give the same
+  `cv` as today.
+- 2.4 First run with no user prints a one-time setup code; `POST /api/setup`
+  takes it; `smylted set-password` recovers (M). The setup screen in the app is
+  M2/M3 work.
+- 2.5 One DAV app password issued from the CLI (`smylted dav-password`),
+  stored hashed with its user id (S). The devices list and Revoke are M2.
+- 2.6 The SPA ships inside the package, and a fresh checkout finds it too
+  (S). `SMYLTE_STATIC` stays as a development override.
+- 2.7 A small config file in the data dir for the operator settings the env
+  file carries today: public URL, MCP on or off, Signal token, session TTL,
+  CSP, kill switches (S).
+
+#### 3 · What Caddy did
+
+3.1 and 3.2 can start now.
+
+- 3.1 Trust forwarded client addresses only from listed proxies (S), with
+  127.0.0.1 on the Pi for the tunnel. uvicorn already defaults to that; make it
+  explicit and stop `_client_ip` trusting a client's `X-Real-IP`. Must land
+  before the migration, or the rate limiter can be bypassed.
+- 3.2 The cookie's Secure flag follows the request scheme; warn when bound off
+  loopback without TLS (S). **Done:** login over http works; https gets Secure.
+- 3.3 Exempt `/dav` from the 1 MiB body cap; Radicale's own limit is 10 MB (S).
+- 3.4 Derive the well-known CalDAV redirect from the mount; drop
+  `SMYLTE_DAV_URL` (S).
+- 3.5 Delete `Caddyfile.snippet`. A new `smylte.service` (a `smylte` system
+  user, `StateDirectory`, no Radicale unit, LAN allowed when bound off loopback)
+  and a `setup.sh` with no prompts (M). Needs 4.2 and 2.1: a system user cannot
+  run a venv in someone's home under `ProtectHome`.
+
+#### 4 · Versions and releases
+
+- 4.1 One version: `__version__`, a dynamic pyproject version, `/healthz`
+  and the CLI agree; drop the "phase0"/"phase1" strings (S).
+- 4.2 An installable package: build system, runtime and test dependencies
+  split, package data (`schema.sql`, fonts, `marks.json`, `web/`), a `smylted`
+  console script (M). Needs 2.1.
+- 4.3 A wheel and `SHA256SUMS` on `v*` tags (S to M). The desktop and Android
+  clients keep `desktop-latest` for now. Per-OS bundles with Python inside move
+  to M2 (image) and M3 (Windows installer).
+
+#### 5 · CI
+
+- 5.1 Tests use in-process Radicale instead of Docker (S, landing with 1.1 or
+  1.5), in GitHub and GitLab both.
+- 5.2 Add `ubuntu-24.04-arm` and `windows-latest` legs (M to L). The suite has
+  never run on Windows: 14 test files assert file modes and 9 use bash.
+
+#### 6 · Migrating existing installs
+
+- 6.1 `deploy/migrations/0003-m0.sh` and a Python helper (M). Stops the
+  services; checkpoints the WAL; copies `smylte.db` and
+  `collection-root/<user>/` with names unchanged; moves `secrets.enc`,
+  `secrets.key` and the pinned secrets backend; imports the user row, the
+  password hash and the session secret byte for byte; carries `PUBLIC_URL`
+  byte for byte (every `oauth_tokens` row depends on it); sets the forwarded
+  proxy list; prints a new DAV app password; disables Radicale, Caddy's `/dav`
+  and the hook. **Done:** on a copy of the Pi's state, the old session, a share
+  link and the MCP token still work, sidecar row counts match, and DAVx⁵ syncs
+  without downloading its collections again.
+- 6.2 Repoint the Cloudflare tunnel in the dashboard (manual). The tunnel is
+  token-based, so a script can't change its target without an API token.
+
+#### 7 · Docs
+
+- 7.1 Rewrite the README quickstart and `docs/DEPLOY.md` (M): both describe
+  Caddy, a separate Radicale and the hook. Add third-party licence notices
+  (Radicale is GPL-3.0-or-later).
+
+#### Order
+
+0 first. 1.1, 1.2, 2.1, 2.2, 3.1, 3.2 and 4.1 can start in parallel. Then 2.3 →
+2.5 → 1.3 → 1.4 → 1.5 (with 5.1); 4.2 after 2.1; 3.5 after 4.2. 5.2 any time
+after 5.1. 6 and 7 last.
 
 ### M1 · Your data (L)
 
