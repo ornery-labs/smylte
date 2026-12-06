@@ -184,6 +184,12 @@ process:
   clients keep `desktop-latest` for now. Per-OS bundles with Python inside move
   to M2 (image) and M3 (Windows installer).
 
+- 4.4 `PRAGMA user_version` in `init_db`; refuse to start on a database newer
+  than the code (S). Moved here from M2 so the M0 migration and M1 restore can
+  check it. `init_db` already runs additive `ALTER TABLE`s at startup; the
+  rollback hazards are its data rewrites (the ledger change, the settings
+  scrub).
+
 #### 5 · CI
 
 - 5.1 Tests use in-process Radicale instead of Docker (S, landing with 1.1 or
@@ -358,27 +364,207 @@ USB backups on the desk unit (M2), restore from the first-run screen (M2/M3),
 converting alarms to Smylte reminders (after M2's reminder channel), CSV, fuzzy
 duplicate matching, importing `app-data.json`, and Drive or S3 targets.
 
-### M2 · The desk unit (XL)
+### M2 · Reach, and the desk unit
 
-- A system image for the Pi with the M0 package, started by systemd.
-- Wi-Fi setup with no keyboard: a setup hotspot or Bluetooth, driven from the
-  phone.
-- Pairing on the panel: the e-paper shows a QR code with the unit's name and a
-  short-lived, single-use code. The phone trades it for a token of its own.
-- Per-device tokens and a devices list with Revoke. The apps now store the
-  account password (`android/README.md`), so ending one session does not stop a
-  stolen phone signing in again.
-- The relay and per-unit names and certificates (see Decisions).
-- Unattended updates with rollback: signed images, A/B or an equivalent, a
-  backup before each update, and migrations that run without a git checkout.
-- A way to get reminders that needs no signal-bot. Android has no notification
-  code today, and Telegram was removed on purpose (`backend/smylted/app.py`).
-  The `Notifier` takes a `SignalSender`, not an interface
-  (`backend/smylted/notify/scheduler.py`).
-- Storage that will not wear out: SD cards fail under a database. Prefer other
-  storage if the hardware allows it; off-box backup from M1 either way.
-- Password reset from the device itself, and a status page: running, last sync,
-  last backup, reachable.
+Split in two (approved 2026-12-06): about 27 to 35 person-weeks together.
+M2b's software can run alongside M2a, but M2b cannot be done before M2a's
+parts A and B: phones refuse plain http, so nothing pairs with a unit until the
+relay and certificates work.
+
+#### M2 decisions (approved 2026-12-06)
+
+1. **Split M2** into M2a (reach: devices, relay, reminders; no hardware needed)
+   and M2b (the unit: hardware, image, updates, first run).
+2. **Updates are full-image A/B with RAUC and the Pi's trial boot (tryboot).**
+   RAUC's keyring accepts owner certificates, which covers modding. Not Mender
+   (needs an update server), not app-only slots (the OS would never update).
+3. **Storage: measure the SD card's daily writes first, then plan NVMe and an
+   RTC battery in a Rev F.** The software stays independent of the storage type.
+   Rev F is its own hardware project, not M2 work.
+4. **Reminders: Android notifications scheduled on the phone.** No third-party
+   account, nothing outbound from the unit, and they fire while the unit is
+   offline. iPhones get no Smylte reminders in v1 except VALARMs in events
+   synced over a DAV app password. Event-driven rules (new booking, sync
+   stalled, booking link broken) cannot be computed ahead, so they stay
+   Signal-only or the phone polls every 15 minutes.
+5. **Wi-Fi setup is a hotspot with a Wi-Fi QR code on the panel.** It works from
+   any phone without the app; Bluetooth would need app code, and Safari has no
+   Web Bluetooth.
+6. **Relay: SniTun on one small VPS, DNS at a provider with an API.** frp is the
+   fallback if SniTun's licence or its handling of client addresses fails.
+7. **TLS ends in a separate relay service on the unit,** so the certificate
+   keys and internet access stay outside smylted's loopback-only sandbox.
+8. **A password change signs out all other devices, ticked by default.** Keeping
+   them would reopen what `docs/AUDIT.md` recorded and `cv` closed: anyone with
+   the password could pair a phone and survive the documented incident response.
+9. **The snapshot before an update is unencrypted, root-only and stays on the
+   unit** until the update is kept, because the updater cannot ask for the
+   recovery code.
+10. **The Pico 2 W client is a reference design, not a product.** It is not in
+    Rev E, has no update path, and with Waveshare's driver is a GPL combined
+    work.
+11. **New dependency: `segno`**, to draw QR codes (Pillow is the only imaging
+    dependency today).
+
+### M2a · Reach (XL, about 10 to 13 weeks)
+
+**Done when** a phone on mobile data pairs from a QR code, revoking it signs it
+out within seconds, and a reminder arrives with signal-bot off. Needs M0 2.1
+(plus a unix-socket listener), 2.2, 2.3, 2.5, 2.7, 3.1 and 3.2. Parts A, B and
+E run in parallel.
+
+#### A · Devices and pairing
+
+- A1 A `devices` table (user_id, name, token hash, last seen, revoked) and
+  device-bound sessions (L). The Android and desktop apps run the SPA in a
+  WebView on a cookie, and its live stream (`new EventSource('/api/events')`)
+  cannot send an Authorization header, so a device token is traded for a session
+  carrying a device id. `session_claims` (`auth.py`), the SSE re-check and
+  `mcp/routes.py` reject a revoked device; revocation can use the in-memory set
+  that `jti` uses. **Done:** revoking closes the device's open stream and its
+  reconnect gets 401, within 15 s.
+- A2 Pairing codes: single-use, 5 minutes, stored hashed, `POST /api/pair`
+  throttled like login (M). The QR code is `https://<host>/pair#<code>`; the
+  same link pairs a browser. A paired device's session has its own lifetime,
+  not the 7-day session TTL.
+- A3 A Devices section in Settings: the list, Revoke, "Pair a phone" with a QR
+  code, and creating DAV app passwords in the app (M0 2.5 is CLI only), modelled
+  on `ConnectionsSection.tsx` (M + M).
+- A4 Android stores a device token and never the password (`Session.kt`,
+  `Settings.kt`, `AndroidManifest.xml`) (L). An unverified App Link opens the
+  browser on Android 12 and later, and from-source or self-signed installs can
+  never verify, so add a `smylte://` scheme or an "Open in app" button on the
+  pair page. **Done:** scanning the QR code pairs the app, and no password is
+  left on the phone.
+
+#### B · Relay and certificates
+
+- B1 **Spike:** a SniTun server on a VPS and the client on a development Pi
+  (M). Check SniTun's licence and whether it can pass the client address.
+  **Done:** the web app, an SSE stream held for an hour and a 2,000-item REPORT
+  all work through it.
+- B2 A name service in a new `relay/` folder (L+): opaque names per install key,
+  the `_acme-challenge` TXT record for that name only, and the SniTun tokens.
+  **Done:** a unit gets a Let's Encrypt certificate from a CSR made on the unit.
+- B3 `smylte-relay.service` on the unit: the relay client, certificate renewal,
+  TLS, and requests passed to smylted over a unix socket that carries the
+  client's address (L). smylted trusts forwarded addresses only on that socket,
+  which amends M0 3.1. **Done:** no certificate warning on mobile data, and the
+  login limit counts the phone's address, not the relay's.
+- B4 The public URL from the claimed name (M0 2.7), HSTS, and a `__Host-`
+  cookie name on https only (M). The desktop LocalServer strips `Secure` and
+  re-scopes the cookie to localhost, and the name `smylte_session` is
+  hard-coded in Android's `Session.kt`, `mcp/routes.py`, `LocalServer.cs` and
+  `dev/smoke_api.py`, so all of those change. Must land before any MCP client
+  connects through the relay name: changing the public URL voids every OAuth
+  token (`mcp/oauth.py`).
+- B5 Hosting, monitoring and per-name limits for the relay (M); submit the
+  domain to the Public Suffix List, so units cannot set cookies for each other
+  and Let's Encrypt limits apply per unit. Its acceptance is not a done check:
+  a third party controls the timing. Certificate Transparency still lists every
+  unit name, so expect each unit's public routes to be scanned.
+
+#### E · Reminders
+
+- E2 `GET /api/reminders/upcoming?hours=48`, the time-based rules worked out
+  ahead (M to L: about 15 rules).
+- E3 Android: notification permission, a JobScheduler job that fetches with the
+  device session, exact alarms, a boot receiver, and a re-check when each alarm
+  fires (L). Framework APIs, not WorkManager: the app has no AndroidX by design
+  (`android/build.gradle.kts`, `docs/DESIGN.md`). Needs A4. **Done:** a reminder
+  fires on a locked, offline phone, and after a reboot.
+
+A second server-side sender (and the `Notifier` interface for it) waits until a
+second server-side channel exists. Converting imported VALARMs comes after E3.
+
+### M2b · The unit (XL, about 17 to 22 weeks, not counting Rev F)
+
+**Done when** a unit flashed from a CI image joins Wi-Fi from a phone, pairs
+from its panel, updates itself, rolls back a bad update and backs up to USB,
+with no terminal. Needs M0 1.x, 2.1, 2.4, 3.5 and 4.1 to 4.3; M1 C1, C3, C5
+and D1; and M2a parts A and B. Part C and D2 start on day one.
+
+Rev E today: a Pi 5 with a microSD card only (it comes out with the rear plate
+off), one USB 3.0 port at the back, no RTC battery, a 7.5" 800x480 1-bit
+e-paper panel on a Waveshare HAT, and one key wired to the Pi's power pads. No
+firmware has run on the hardware yet.
+
+#### C · Hardware
+
+- C1 Run the 22 tests in `hardware/desk-unit-g2/rev-e/hardware-tests.md`,
+  including test 11 (the key's hardware power-cut timing) (M). Tests 10 and 13
+  assume Raspberry Pi OS Lite and `panel-setup.sh`, so repeat them on the D1
+  image.
+- C2 Measure the SD card's writes per day and record the storage decision (S).
+  A USB SSD is not an option without giving up the one USB port to backups.
+
+#### D · Image and updates
+
+- D1 A CI job builds a Pi image from the wheel, in a new `image/` folder:
+  read-only A/B root partitions, a data partition, the journal in memory, no SSH
+  (XL). Its layout depends on C2. **Done:** a freshly flashed unit shows the
+  setup screen on its panel.
+- D2 **Spike:** RAUC with tryboot on a Pi 5 (M). **Done:** a trial boot never
+  confirmed falls back to the old slot.
+- D3 The updater (L): check the signature against the official key and any
+  owner-enrolled keys, take a snapshot (M1 C1), write the other slot, check
+  `/healthz` and the panel, then keep it or fall back. Runs on a timer from a
+  hosted channel, rolled out in stages, with a project-side halt switch; the
+  key's "Update?" runs it too. Replaces `smylte-panel-update.sh`, which finds a
+  git checkout and stops working at M0 3.5. **Done:** a failing bundle goes back
+  to the old slot with "Update failed" on the glass; an unsigned one is refused.
+- D4 Sign bundles on `v*` tags in a restricted CI environment, as the
+  `android-signing` job does (M). **Done:** the build job never sees the key.
+- D6 Settings to turn auto-update off and enrol the owner's own key, and a
+  "run your own build" guide (M). **Done:** a bundle signed with the owner's
+  key installs.
+- D7 USB backups (M): a stick with the `.smylte-backup` marker mounts into M1
+  C5's backup folder, and Settings offers "Use this stick for backups?", which
+  writes the marker. **Done:** an unmarked stick is refused until confirmed.
+- D8 A source archive and licence notices for everything in the image (L): it
+  carries GPLv3 software (Radicale runs inside smylted), so section 6's
+  installation-information rule applies whoever wrote the rest.
+- D9 Recovery when both slots fail or the card dies: a USB or network recovery
+  boot (M to L).
+- D10 Web app version skew (M): the Android and desktop apps download the SPA
+  from GitHub's `desktop-latest`, so after a rollback, with auto-update off or
+  on an owner's build, a newer SPA talks to an older API. Load the SPA from the
+  paired unit (M0 2.6 ships it) or check its version.
+
+(D5, the schema version, moved to M0 4.4.)
+
+#### F · First run
+
+- F1 On first boot a root service creates the unit's own display and stores its
+  token in `/etc/credstore` before any user exists (M). Today a missing token
+  stops the panel with no restart, and logind then ignores the key. **Done:** a
+  fresh unit shows a screen within 2 minutes.
+- F2 QR and status screens: Wi-Fi setup, pair, no network, no server, relay
+  down (M), with `segno`. Today's screens are eight fixed text kinds
+  (`display/frame.py`). Pairing and setup screens are served only to a loopback
+  peer with no forwarded headers, never through the public display URL, which
+  anyone holding it can read. "No server" needs a fallback built into the panel
+  client, since screens are server-rendered and a fresh unit has none cached.
+  **Done:** a phone reads the QR code from 50 cm.
+- F3 `smylte-wifi-setup.service` on NetworkManager (L): with no known network,
+  a WPA2 hotspot shown as a Wi-Fi QR code, a captive page that takes the home
+  network, and the result on the glass. **Done:** a phone without the app joins
+  the unit to Wi-Fi; a wrong password shows on the glass and the hotspot
+  returns.
+- F4 First run on the phone (L): the setup code (M0 2.4) rides in the pairing QR
+  code, then password, time zone, reminders, backup stick, and import or restore
+  from a backup; it shows the recovery code (M1 decision 5). M3 reuses it.
+- F5 Menus on the one key: Wi-Fi setup, password reset with a code on the
+  glass, factory reset (M). Every hold stays shorter than the power cut measured
+  in C1. A factory reset wipes the data partition through a root helper and
+  rotates the install key and name, so the old owner's booking and share links
+  stop reaching the unit.
+- F6 A status page and a status screen on the glass (running, last sync, last
+  backup, relay, update), and a "finish setting up" module on Home (M).
+  **Done:** unplugging the router shows within 5 minutes.
+- F7 Small but needed: a clock floor for an offline first boot (saved clock or
+  build time; then Wi-Fi, NTP, relay in that order), and a restore that lists or
+  revokes the devices it brings back, as M1 does for displays and booking links.
 
 ### M3 · Hosting on a desktop PC (XL)
 
@@ -415,13 +601,25 @@ The items under "Make Smylte usable by ordinary people":
 | apps that host on your machine (awake, startup, tray) | M3 |
 | automatic backups and restore (later: Google Drive) | M1; Drive after v1 |
 | clean up settings | M3 |
-| easy one click updates | M0 (releases), M2 (unit), M3 (desktop) |
-| first-time setup flow | M2 (Wi-Fi, pairing), M3 (desktop) |
+| easy one click updates | M0 (releases), M2b (unit), M3 (desktop) |
+| first-time setup flow | M2b F3 and F4 (Wi-Fi, pairing, questions), M3 (desktop) |
 | import from Google, Apple and Outlook, plus export | M1 |
 | local storage on devices when the home computer sleeps | after v1 |
-| revoke a paired device | M2 |
-| simple way to set up Signal or Telegram | M2 (one channel); Telegram after v1 |
-| pair a device without a website | M2 |
+| revoke a paired device | M2a A1 and A3 |
+| simple way to set up Signal or Telegram | M2a E (Android reminders); Telegram after v1 |
+| pair a device without a website | M2a A2 to A4, M2b F2 |
+
+Other ideas (2026-12-06):
+
+| Idea | Where |
+|---|---|
+| desk unit as a front end for Google or Apple calendars | after v1, before units ship; read-only subscription links first |
+| guided first run instead of Settings | M2b F4; M3 reuses it |
+| what the Home tab is for | M2b F6 (setup checklist); M3 ("what needs me?") |
+| desk unit polish | M2b (status and errors on the glass); the rest from a written list after v1 |
+| easy firmware and display updates | M2b D3 |
+| owners can run modified software | M2b D6 and D8 |
+| calendar scrolling since the drawings | done 2026-12-06: the month fits the window by default |
 
 Added here, not in the list: reaching the server from outside the home (the
 relay), Wi-Fi setup for the unit, password reset, a status page, versioned
@@ -429,6 +627,7 @@ releases, unattended updates with rollback, and storage that lasts.
 
 ## Open questions
 
-- Which reminder channel ships in v1: Android notifications, email, or both?
-- What storage the desk unit has besides the SD card.
+- Whether event-driven reminders (bookings, sync stalled) stay Signal-only or
+  the phone polls for them.
+- The storage decision after M2b C2's measurement, and whether Rev F happens.
 - How the relay is paid for and run (its uptime is now part of the product).
