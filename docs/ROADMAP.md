@@ -134,10 +134,12 @@ process:
 
 - 2.1 `__main__.py` takes `--host` (default 127.0.0.1), `--port` (default
   8080, which the panel expects), `--data-dir` and `--version` (M). The data
-  directory defaults to `$STATE_DIRECTORY`, then `%LOCALAPPDATA%\Smylte`, then
-  `$XDG_DATA_HOME/smylte`, and holds the DB, collections, `secrets.enc` and
+  directory defaults to `$STATE_DIRECTORY`, then `%LOCALAPPDATA%\Smylte\data`,
+  then `$XDG_DATA_HOME/Smylte/data`, and holds the DB, collections, `secrets.enc` and
   `secrets.key`. Note `mail/secrets.py` refuses a key inside the source tree,
-  and today's default DB path is inside a checkout.
+  and today's default DB path is inside a checkout. The `data` subfolder keeps
+  server data apart from the desktop client's files and from any folder the
+  user picks (amended 2026-12-07, M3 decision 8).
 - 2.2 Generate the session secret once, 0600, written atomically, kept in the
   data dir (S). Remove the `mcp-dev-secret` fallback. **Done:** a session and a
   share link survive a restart.
@@ -145,8 +147,9 @@ process:
   that the authenticator reads (M). **Done:** imported credentials give the same
   `cv` as today.
 - 2.4 First run with no user prints a one-time setup code; `POST /api/setup`
-  takes it; `smylted set-password` recovers (M). The setup screen in the app is
-  M2/M3 work.
+  takes it; `smylted set-password` recovers (M). The code is also written to
+  an owner-only file in the data dir, for the desktop app to read (M3). The
+  setup screen in the app is M2/M3 work.
 - 2.5 One DAV app password issued from the CLI (`smylted dav-password`),
   stored hashed with its user id (S). The devices list and Revoke are M2.
 - 2.6 The SPA ships inside the package, and a fresh checkout finds it too
@@ -182,7 +185,7 @@ process:
   console script (M). Needs 2.1.
 - 4.3 A wheel and `SHA256SUMS` on `v*` tags (S to M). The desktop and Android
   clients keep `desktop-latest` for now. Per-OS bundles with Python inside move
-  to M2 (image) and M3 (Windows installer).
+  to M2 (image) and M3 (A1 to A3; there is no installer in v1).
 
 - 4.4 `PRAGMA user_version` in `init_db`; refuse to start on a database newer
   than the code (S). Moved here from M2 so the M0 migration and M1 restore can
@@ -279,7 +282,8 @@ alongside M0.
   and the download listener sends http(s) URLs to the external browser, which
   has no session. Can wait for M2: M1's done criterion does not need it.
 - A5 Check what WebView2 and WebKitGTK do with a download; add a save-dialog
-  handler only where the default is not usable (S to M, otherwise M3).
+  handler only where the default is not usable (S to M). Stays in M1: desktop
+  users who connect to a server export too.
 
 #### B · Import
 
@@ -364,6 +368,54 @@ USB backups on the desk unit (M2), restore from the first-run screen (M2/M3),
 converting alarms to Smylte reminders (after M2's reminder channel), CSV, fuzzy
 duplicate matching, importing `app-data.json`, and Drive or S3 targets.
 
+### Settings and Home (early track, about 4 to 6 weeks)
+
+Approved 2026-12-07. Needs no hosting PC and no unit, so it runs alongside M1
+and M2 and lands before M2b F6. Doing it first means M1 E1, M2a A3 and M2b D6
+put their new rows in the right place.
+
+**Done when** nothing an ordinary person needs is set only in the environment,
+and Home shows a sync error with Signal off.
+
+#### Settings
+
+- S1 Sort every row (about 90, in 11 sections) into asked at first run,
+  everyday, advanced, or delete (L). Each section gets an Advanced fold;
+  Email's on/off switch moves to the top (today it is under Advanced,
+  `MailSection.tsx`); Signal becomes an integration, not a section, and gets
+  its URL in the UI (`SMYLTE_SIGNAL_URL` has none). Most of the delete bucket is
+  environment variables M0 already removes. The notification rules are renamed
+  Reminders when M2a E lands, not before. **Done:** no `SMYLTE_` in the i18n
+  files; the placeholder copy reserved for the owner (`docs/copy-todo.md`) is
+  left alone.
+- S2 About shows the server and client versions (S). Its Update button comes
+  with M2b D3 and M3 B4. **Done:** the version shown matches `/healthz`.
+- S3 Operator settings (public URL, MCP, CSP), which M0 2.7 moves to a file,
+  get write routes and a supervised restart (M). Then a last pass places the
+  Your data, Devices, Updates and This computer sections as they land.
+
+#### Home: what needs me?
+
+- H1 `GET /api/attention` and an SSE `attention_updated` event, routed in
+  `App.tsx` so it does not trigger a full resync (M). Reports sync errors past
+  sync_stalled's threshold (`sync_health` also returns passing ones), the mail
+  scanner's error, and bookings since a new `bookings_seen_at`. Backup, relay,
+  update and setup status join as those land; M2b F6 reads from it. Needed
+  because "new booking" and "sync stalled" are on by default but silent and
+  sent only through Signal, so a host without Signal tells nobody.
+- H2 A `needs_me` module (L): broken things first (sync, mail, server, relay,
+  backup, update), then decisions (top 3 email suggestions and a count; overdue
+  tasks past the threshold, each with Due today, a date, or Park), then new
+  bookings, then the setup checklist until done. Every item clears without
+  leaving Home. TodayView's triage rule moves into shared code with its
+  add-to-plan write, so Due today behaves the same on both tabs.
+- H3 A new default layout: needs_me, then upcoming and the mini calendar (S to
+  M). `overdue` and `suggested` stay available, off the default only: merging
+  them would hide tasks a few days late, and keeping them means an older server
+  never refuses a layout. The server accepts and drops kinds it does not know,
+  so a newer app never gets a 422 from an older unit. Port the tests that pin
+  `today` and `overdue`; the backlog ones are marked regressions.
+
 ### M2 · Reach, and the desk unit
 
 Split in two (approved 2026-12-06): about 27 to 35 person-weeks together.
@@ -406,11 +458,11 @@ relay and certificates work.
 11. **New dependency: `segno`**, to draw QR codes (Pillow is the only imaging
     dependency today).
 
-### M2a · Reach (XL, about 10 to 13 weeks)
+### M2a · Reach (XL, about 11 to 14 weeks)
 
 **Done when** a phone on mobile data pairs from a QR code, revoking it signs it
 out within seconds, and a reminder arrives with signal-bot off. Needs M0 2.1
-(plus a unix-socket listener), 2.2, 2.3, 2.5, 2.7, 3.1 and 3.2. Parts A, B and
+(plus a loopback listener for the relay), 2.2, 2.3, 2.5, 2.7, 3.1 and 3.2. Parts A, B and
 E run in parallel.
 
 #### A · Devices and pairing
@@ -436,6 +488,9 @@ E run in parallel.
   never verify, so add a `smylte://` scheme or an "Open in app" button on the
   pair page. **Done:** scanning the QR code pairs the app, and no password is
   left on the phone.
+- A5 The desktop clients do the same: a device token, not the password
+  (`Session.cs`, `Settings.cs`) (M to L). Moved from M3, so a lost laptop can be
+  revoked. **Done:** revoking the desktop signs it out.
 
 #### B · Relay and certificates
 
@@ -447,10 +502,12 @@ E run in parallel.
   the `_acme-challenge` TXT record for that name only, and the SniTun tokens.
   **Done:** a unit gets a Let's Encrypt certificate from a CSR made on the unit.
 - B3 `smylte-relay.service` on the unit: the relay client, certificate renewal,
-  TLS, and requests passed to smylted over a unix socket that carries the
-  client's address (L). smylted trusts forwarded addresses only on that socket,
-  which amends M0 3.1. **Done:** no certificate warning on mobile data, and the
-  login limit counts the phone's address, not the relay's.
+  TLS, and requests passed to smylted over loopback TCP with a per-install
+  secret header that carries the client's address (L). smylted trusts
+  forwarded addresses only with that header, which amends M0 3.1. Not a unix
+  socket: asyncio cannot serve one on Windows, and M3 runs this on PCs.
+  **Done:** no certificate warning on mobile data, and the login limit counts
+  the phone's address, not the relay's.
 - B4 The public URL from the claimed name (M0 2.7), HSTS, and a `__Host-`
   cookie name on https only (M). The desktop LocalServer strips `Secure` and
   re-scopes the cookie to localhost, and the name `smylte_session` is
@@ -507,8 +564,11 @@ firmware has run on the hardware yet.
 - D2 **Spike:** RAUC with tryboot on a Pi 5 (M). **Done:** a trial boot never
   confirmed falls back to the old slot.
 - D3 The updater (L): check the signature against the official key and any
-  owner-enrolled keys, take a snapshot (M1 C1), write the other slot, check
-  `/healthz` and the panel, then keep it or fall back. Runs on a timer from a
+  owner-enrolled keys, stop smylted, take a snapshot (M1 C1) of the stopped
+  data so nothing written in between is lost, write the other slot, check
+  `/healthz` and the panel, then keep it or fall back and copy the snapshot
+  back. A rollback copies files; it is not M1's restore, which rotates sessions
+  and turns shares off (amended 2026-12-07). Runs on a timer from a
   hosted channel, rolled out in stages, with a project-side halt switch; the
   key's "Update?" runs it too. Replaces `smylte-panel-update.sh`, which finds a
   git checkout and stops working at M0 3.5. **Done:** a failing bundle goes back
@@ -553,30 +613,178 @@ firmware has run on the hardware yet.
   returns.
 - F4 First run on the phone (L): the setup code (M0 2.4) rides in the pairing QR
   code, then password, time zone, reminders, backup stick, and import or restore
-  from a backup; it shows the recovery code (M1 decision 5). M3 reuses it.
+  from a backup; it shows the recovery code (M1 decision 5). Built as SPA
+  screens that work on any host, not only the unit, so M3 D2 reuses them.
 - F5 Menus on the one key: Wi-Fi setup, password reset with a code on the
   glass, factory reset (M). Every hold stays shorter than the power cut measured
   in C1. A factory reset wipes the data partition through a root helper and
   rotates the install key and name, so the old owner's booking and share links
   stop reaching the unit.
 - F6 A status page and a status screen on the glass (running, last sync, last
-  backup, relay, update), and a "finish setting up" module on Home (M).
+  backup, relay, update), read from `/api/attention`, and a "finish setting
+  up" item in Home's needs-me module (both from the Settings and Home track)
+  (M).
   **Done:** unplugging the router shows within 5 minutes.
 - F7 Small but needed: a clock floor for an offline first boot (saved clock or
   build time; then Wi-Fi, NTP, relay in that order), and a restore that lists or
   revokes the devices it brings back, as M1 does for displays and booking links.
 
-### M3 · Hosting on a desktop PC (XL)
+### M3 · Hosting on a desktop PC (XL, about 16 to 26 weeks)
 
-- The desktop app installs the M0 package and supervises it.
-- A tray icon, start at login (hidden), and keep-awake while on mains power.
-  GTK 4 has no tray, and stock GNOME shows none, so Linux needs a plan for a
-  server that would otherwise run invisibly.
-- Signed Windows builds. An unsigned exe that opens a listening port meets
-  SmartScreen and a firewall prompt on the first run.
-- Settings cleaned up: nothing an ordinary person needs is set only in the
-  environment, developer options sit under Advanced, and About shows the version
-  and an update button.
+**Done when** a clean Windows 11 PC with no Python, and a stock Ubuntu 24.04
+desktop, pass this: download the signed client, choose "Run Smylte on this
+computer", answer the first-run questions, pair a phone from a QR code on the
+screen, close the window and reboot. The server comes back at sign-in with no
+window, the phone works on mobile data, a backup has been written, Quit stops
+the server, an update that fails its health check rolls back, and nobody opened
+a terminal.
+
+Settings and Home are not here: they are their own early track. The calendar
+time is set by M2b F4 (first-run screens) and the M2a relay, not by M3's own
+work.
+
+#### M3 decisions (approved 2026-12-07)
+
+1. **A tray app in the user's own session, not a Windows service.** No admin
+   rights, and DPAPI keeps the saved secrets per user as it does now.
+2. **The server ships with its own pinned Python, as a separate download that
+   only hosting PCs fetch.** python.org's embeddable package on Windows,
+   python-build-standalone on Linux (Debian 12's Python is older than the 3.12
+   `backend/pyproject.toml` needs). Not PyInstaller or Nuitka: Radicale loads
+   its plugins by name, and anti-virus flags frozen exes.
+3. **Linux: run in the background and start at login whether or not there is a
+   tray.** A tray icon where a StatusNotifierWatcher exists; elsewhere (stock
+   GNOME) one notification, and status on Home. The Linux tray icon (C4) is the
+   first thing to cut to after v1.
+4. **Keep-awake only while hosting on mains power.** Never on battery, never
+   keeps the screen on, never overrides closing the lid. Laptops are supported,
+   with a warning at setup.
+5. **The server listens on 127.0.0.1 only, on a free port.** No firewall
+   prompt; going direct on the home network is after v1.
+6. **No installer in v1.** The client copies itself to a fixed place, has an
+   uninstall in Settings, and Linux gets a way to start without a terminal.
+7. **Code signing: Azure Trusted Signing if the owner is eligible**, otherwise
+   SignPath Foundation or Certum's open-source certificate. Prices and
+   eligibility are from memory; F1 checks them.
+8. **Server data lives in a fixed folder, never the folder the user picks**
+   (amends M0 2.1).
+9. **The desktop's device token moves to M2a (A5), and desktop downloads stay
+   in M1 (A5).**
+
+#### Folders on a hosting PC
+
+`<data home>` is `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME` (usually
+`~/.local/share`) on Linux. Under `<data home>/Smylte`: `bin/` the client,
+`server/` the bundle (`server.old/` during an update), `data/` the server's
+data. The client's own `web/` and `profile/` stay where they are. The
+DataFolder setting no longer decides where server data goes: today it
+defaults to the same path M0 2.1 gave the server, which would put the live
+database beside the browser profile, or in Dropbox if the user picked Dropbox.
+
+#### A · Server bundle
+
+- A1 **Spike:** a bundle per OS from the M0 wheel, binary wheels only, hashes
+  pinned (M). All dependencies, Radicale and a2wsgi included, have Windows
+  wheels. Test Smart App Control: the Windows wheels hold 26 native DLLs and
+  none is signed. **Done:** `/healthz` and a signed-in PROPFIND answer on clean
+  VMs, with size, cold start and Defender's first scan recorded, and whether
+  SAC blocks unsigned DLLs.
+- A2 smylted on Windows (M). Windows has no SIGTERM, so it stops cleanly when
+  its stdin closes. The `nt` branch of `mail/secrets.py` refuses a key outside
+  the user profile (today it checks nothing). A lock on the data dir, so two
+  servers never share one. A Host allowlist, so a web page in the user's own
+  browser cannot reach 127.0.0.1 by DNS rebinding. Needs M0 5.2. **Done:**
+  stopping it on Windows runs the lifespan shutdown.
+- A3 Release jobs for the bundles (M), keyed on the wheel's inputs (backend
+  and frontend, not tests) plus the Python pin, published from `v*` tags and
+  signed with the unit's update key (M2b D4), not the rolling `desktop-latest`.
+  **Done:** a push that changes nothing in the wheel does not republish.
+- A4 Licence notices and a source offer in the bundle (Radicale is GPL),
+  shared with M0 7.1 and M2b D8 (S).
+
+#### B · Supervisor (shared C#)
+
+- B1 `Settings.cs` gets HostServer, AutoStart and KeepAwake; `IsConfigured`
+  accepts host mode with no ServerUrl (S). New bools need no migration.
+- B2 `ServerSupervisor.cs`, linked into the Linux and Tests projects (L).
+  Starts the bundle by absolute path on a free port (8080 preferred) with
+  `--data-dir`, holds its stdin open as a lifeline, checks `/healthz` and the
+  version, keeps a rotated log, restarts with backoff, stops by closing stdin
+  then killing, and on Windows puts the child in a Job Object. Watches sleep
+  and resume (PowerModeChanged, logind PrepareForSleep) so a night's suspend
+  does not count as crashes. **Done:** killing the client ends the server
+  within 5 s; a suspend and resume leaves it running.
+- B3 Start the supervisor before LocalServer and serve the bundle's own `web/`
+  instead of downloading `smylte-web.zip`, so the host never has M2b D10's
+  version skew (M). After C1. **Done:** it works with GitHub blocked.
+- B4 Updates (L): check the bundle's signature, unpack beside the old copy,
+  stop the server, copy `data/`, swap, start, health-check; on failure swap back
+  and copy the data back. Not M1's restore, which rotates sessions and turns
+  shares off. Checks on a timer while the window is closed, and restarts client
+  and server together. **Done:** a bad bundle leaves the old server running on
+  an unchanged database.
+
+#### C · Lifetime, presence, power
+
+- C1 The client copies itself to `<data home>/Smylte/bin` on first run (M),
+  before anything writes a start-at-login link. **Done:** deleting the download
+  breaks nothing.
+- C2 Windows (L): an ApplicationContext owns the tray icon (Open, status, Quit)
+  and the supervisor; the window and its WebView2 exist only while open; a
+  `--background` flag; a second launch shows the running copy instead of
+  exiting silently; a one-time "still running in the tray" notice. **Done:**
+  with the window closed the server answers, and the Start menu reopens it.
+- C3 Windows start at login: a Startup-folder link through `ShellShortcut.cs`
+  (S).
+- C4 Linux: `Hold()` while hosting, closing the window leaves the supervisor
+  running, `--background`, and an autostart entry (M).
+- C5 Linux tray icon: StatusNotifierItem over D-Bus, only where a watcher
+  exists, otherwise one notification (M to L). Cut first if time runs short.
+  **Done:** the icon shows on KDE and on Ubuntu.
+- C6 Keep-awake: PowerSetRequest on Windows, a logind inhibitor on Linux, only
+  while hosting on mains (M). Check Modern Standby keeps the network.
+  **Done:** `powercfg /requests` and `systemd-inhibit --list` show Smylte on
+  mains only.
+- C7 A "This computer" section in Settings: status, log, start at login,
+  keep-awake, Stop hosting (keeps the data) (M). The bridge routes need a
+  per-launch secret: LocalServer today trusts any local process by design.
+- C8 Uninstall from Settings: client, bundle, start-at-login entries,
+  inhibitors, and keep or delete the data (S to M).
+
+#### D · Install and first run
+
+- D1 Setup asks one question: run Smylte here, or connect to one with a
+  pairing link (M). "Run here" downloads the bundle with progress, verifies it,
+  and handles being offline.
+- D2 M2b F4's first-run screens, given the supervisor's setup code; a backup
+  folder through a native folder picker instead of a USB stick; restore from a
+  backup offered; it ends at "Pair a phone" (M). **Done:** a clean VM gets to a
+  paired phone.
+- D3 Linux without a terminal (M): try the Files app's "Executable as Program"
+  plus C1's self-install; if that fails, a package format.
+
+#### E · Reach
+
+- E1 Run M2a B3's relay client from the bundle as a second child (L): create
+  the install key, claim the name, ACME and renewal, the certificate key stored
+  per user. **Done:** a phone on mobile data connects with no warning.
+
+#### F · Signing
+
+- F1 Choose the provider and pass identity validation (S of work, weeks of
+  waiting: start now).
+- F2 A `sign-windows` job in an environment restricted to main, for builds
+  that publish (M to L). Work out whether a build publishes in an earlier job.
+  If A1 finds SAC blocks unsigned DLLs, it signs every bundled DLL too, which
+  counts against the signing quota. **Done:** a valid Authenticode signature,
+  and the updater's digest check passes.
+- F3 Remove "unsigned" from the csproj and the README (S).
+
+#### Order
+
+F1, C1 and A1 start first. A2 after M0 5.2; A3 after A1. B1 and B2 against a
+fake child, then C2 → B3 → B4. D2 waits for M2b F4; E1 for M2a B2, B3 and B5.
+C5 and C8 last.
 
 ### After v1
 
@@ -600,7 +808,7 @@ The items under "Make Smylte usable by ordinary people":
 |---|---|
 | apps that host on your machine (awake, startup, tray) | M3 |
 | automatic backups and restore (later: Google Drive) | M1; Drive after v1 |
-| clean up settings | M3 |
+| clean up settings | Settings and Home track; M3 adds This computer |
 | easy one click updates | M0 (releases), M2b (unit), M3 (desktop) |
 | first-time setup flow | M2b F3 and F4 (Wi-Fi, pairing, questions), M3 (desktop) |
 | import from Google, Apple and Outlook, plus export | M1 |
@@ -614,8 +822,8 @@ Other ideas (2026-12-06):
 | Idea | Where |
 |---|---|
 | desk unit as a front end for Google or Apple calendars | after v1, before units ship; read-only subscription links first |
-| guided first run instead of Settings | M2b F4; M3 reuses it |
-| what the Home tab is for | M2b F6 (setup checklist); M3 ("what needs me?") |
+| guided first run instead of Settings | M2b F4; M3 D2 reuses it |
+| what the Home tab is for | Settings and Home track ("what needs me?"); M2b F6 adds the setup checklist |
 | desk unit polish | M2b (status and errors on the glass); the rest from a written list after v1 |
 | easy firmware and display updates | M2b D3 |
 | owners can run modified software | M2b D6 and D8 |
@@ -631,3 +839,4 @@ releases, unattended updates with rollback, and storage that lasts.
   the phone polls for them.
 - The storage decision after M2b C2's measurement, and whether Rev F happens.
 - How the relay is paid for and run (its uptime is now part of the product).
+- Who signs the Windows builds, and at what cost (M3 F1).
