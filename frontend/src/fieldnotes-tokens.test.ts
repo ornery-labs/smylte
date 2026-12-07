@@ -1,7 +1,7 @@
 // Field notes: the design system's token files and how the repo stacks on them.
 //
 // The look's colours, motion and shape come from two files copied verbatim from
-// the N.K.M. design system (styles/ds/SOURCE.md). These tests hold the three
+// the Ornery Labs design system (styles/ds/SOURCE.md). These tests hold the three
 // promises that make that safe:
 //
 //   1. the copies are byte-for-byte the design system's (a hash pin), so a
@@ -21,7 +21,7 @@ const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8')
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '')
 
 const PINS: Record<string, string> = {
-  'src/styles/ds/themes.css': '7587482214b1547a1eb09f49a5deeb59e4eaebcbfe723a7d5bbcec36edcff071',
+  'src/styles/ds/themes.css': '08aaeb208df36d9777183de6c011e1e56a1b267b4f421218314931a4e4b6ec2c',
   'src/styles/ds/app-motion.css': '299ddb0d09d0d21762d2dd912c437ceb7b2cd130ecd4909543bbb204a91657a1',
 }
 

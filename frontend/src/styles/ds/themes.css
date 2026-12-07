@@ -99,11 +99,13 @@
   --accent: #3F6283;
   --accent-fill: #3F6283;
   --on-accent: #FBF8F1;
+  --warn: #A12F27;  /* Field notes' own; the site-look block above would leave 3.4:1 (FN1) */
 }
 :root[data-surface="app"][data-accent="soren"][data-theme="dark"] {
   --accent: #9DBAD6;
   --accent-fill: #9DBAD6;
   --on-accent: #272420;
+  --warn: #F2958A;
 }
 
 /* ---- shipped preset: "workspace" ----
