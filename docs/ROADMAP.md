@@ -678,16 +678,16 @@ work.
    prompt; going direct on the home network is after v1.
 6. **No installer in v1.** The client copies itself to a fixed place, has an
    uninstall in Settings, and Linux gets a way to start without a terminal.
-7. **Code signing: as an individual (dba Ornery Labs) first, as the company
-   once it is registered.** Checked 2026-12-07 against Microsoft Learn and the
+7. **Code signing: Azure Artifact Signing, as an individual in the US (dba
+   Ornery Labs) first, as the company once it is registered.** Checked 2026-12-07 against Microsoft Learn and the
    vendors' pages:
    - Azure Artifact Signing (formerly Trusted Signing): US$9.99 a month, 5,000
      signatures. Individuals qualify only in the US or Canada; organisations in
      the US, Canada, EU, UK, Australia, New Zealand, Japan, South Korea,
-     Singapore, Switzerland, Norway and Israel. First choice where eligible.
+     Singapore, Switzerland, Norway and Israel. The owner is in the US, so
+     this is the choice for both stages.
    - Certum's open-source certificate: EUR 25 to 69 a year, individuals only,
-     revoked if the software is "distributed commercially". Fallback for an
-     individual outside the US and Canada, until the company can use Azure.
+     revoked if the software is "distributed commercially". Not used.
    - SignPath Foundation: free, but signs as "SignPath Foundation". Not used.
    - EV certificates have not skipped SmartScreen since 2024; not worth it.
 
@@ -803,8 +803,7 @@ database beside the browser profile, or in Dropbox if the user picked Dropbox.
 
 #### F · Signing
 
-- F1 Pass identity validation as an individual with the provider decision 7
-  picks (S of work, weeks of waiting: start now); check the name shown on the
+- F1 Pass Azure Artifact Signing's identity validation as an individual (S of work, weeks of waiting: start now); check the name shown on the
   certificate. Repeat for the company once it is registered (S).
 - F2 A `sign-windows` job in an environment restricted to main, for builds
   that publish (M to L). Work out whether a build publishes in an earlier job.
@@ -818,6 +817,29 @@ database beside the browser profile, or in Dropbox if the user picked Dropbox.
 F1, C1 and A1 start first. A2 after M0 5.2; A3 after A1. B1 and B2 against a
 fake child, then C2 → B3 → B4. D2 waits for M2b F4; E1 for M2a B2, B3 and B5.
 C5 and C8 last.
+
+### Shipping units (stub, 2026-12-07)
+
+After v1, before a stranger can buy a unit. Not broken down yet: do that when
+M2b is nearly done. It is here now because some items wait on other people for
+weeks or months, so they start during M2b. Lead times below are not yet
+checked.
+
+- **Compliance for a device with a radio,** starting with the US (FCC):
+  whether the Pi 5's own approvals carry over to a unit in our case, what the
+  unit itself still needs (unintentional emissions, labelling), and the cost
+  and lead time of a test lab. Other markets later.
+- **The relay as a service:** who pays, who is on call, uptime and status
+  page, what happens to units if Ornery Labs stops running it (the owner can
+  still use it at home; the docs say how).
+- **Rev F,** if M2b C2's measurement calls for it.
+- **The desk unit as a front end for Google or Apple calendars,** placed
+  "after v1, before units ship".
+- **Desk unit polish,** from the written list.
+- **Packaging, returns and warranty, and support:** where people ask for help,
+  and how a unit is replaced or wiped when it comes back.
+- **The company:** registration, so signing (M3 F1), the relay's domain and
+  sales all move from the individual to Ornery Labs.
 
 ### After v1
 
@@ -854,10 +876,10 @@ Other ideas (2026-12-06):
 
 | Idea | Where |
 |---|---|
-| desk unit as a front end for Google or Apple calendars | after v1, before units ship; read-only subscription links first |
+| desk unit as a front end for Google or Apple calendars | Shipping units; read-only subscription links first |
 | guided first run instead of Settings | M2b F4; M3 D2 reuses it |
 | what the Home tab is for | Settings and Home track ("what needs me?"); M2b F6 adds the setup checklist |
-| desk unit polish | M2b (status and errors on the glass); the rest from a written list after v1 |
+| desk unit polish | M2b (status and errors on the glass); the rest in Shipping units, from a written list |
 | easy firmware and display updates | M2b D3 |
 | owners can run modified software | M2b D6 and D8 |
 | calendar scrolling since the drawings | done 2026-12-06: the month fits the window by default |
