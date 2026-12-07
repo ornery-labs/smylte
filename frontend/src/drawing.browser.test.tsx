@@ -217,11 +217,24 @@ describe('cost', () => {
     const root = createRoot(el)
     flushSync(() => root.render(<DayDrawing drawing={drawing} state={state({ rewards: 0 })} />))
     await devtools().send('Emulation.setCPUThrottlingRate', { rate: 4 })
+    // Each change sets a different reward count from the one before.
+    let k = 0
+    const redraw = () => {
+      k++
+      flushSync(() => root.render(<DayDrawing drawing={drawing} state={state({ rewards: k % 13 })} />))
+    }
+    // Warm up first, so the JIT's first compiles are not timed.
+    for (let i = 0; i < 10; i++) redraw()
+    // performance.now() is coarsened to 0.1ms in a page that is not
+    // cross-origin isolated, about 5% of the budget. Timing batches of 5
+    // redraws cuts that to 0.02ms per redraw; the median of the batches still
+    // drops a batch a garbage collection lands in.
+    const BATCH = 5
     const times: number[] = []
-    for (let i = 0; i < 30; i++) {
+    for (let b = 0; b < 31; b++) {
       const t = performance.now()
-      flushSync(() => root.render(<DayDrawing drawing={drawing} state={state({ rewards: i % 13 })} />))
-      times.push(performance.now() - t)
+      for (let i = 0; i < BATCH; i++) redraw()
+      times.push((performance.now() - t) / BATCH)
     }
     times.sort((a, b) => a - b)
     const median = times[15]
