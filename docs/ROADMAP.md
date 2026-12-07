@@ -114,7 +114,7 @@ process:
     and API p95 on a Pi stays under an agreed limit (say 1 s) during a
     2,000-item REPORT.
   - **No-go fallback:** Radicale as a child process smylted supervises on
-    loopback or a unix socket. Still one package, still no Caddy.
+    loopback (not a unix socket, which Windows cannot serve; see M2a B3). Still one package, still no Caddy.
 - 1.2 Add `radicale==3.7.4` and `a2wsgi` to `backend/requirements.txt` (S).
   Radicale's `vobject>=0.9.6` fits the 0.9.9 pin; it also pulls in pika,
   requests, libpass and defusedxml. **Done:** `pip check` clean in a fresh venv.
