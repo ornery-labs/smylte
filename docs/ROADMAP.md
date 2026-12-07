@@ -49,6 +49,11 @@ v1, after the unit.
   going direct on the home network is an optimisation for later.
 - **One person per server until after v1.** Device tokens carry a user id from
   the start, so households do not mean re-pairing everyone later.
+- **Testers get an instance each on a shared machine** (2026-12-07). Each has
+  its own login, data, secrets and hostname, so no route can leak one person's
+  calendar to another. One database holding many people's data (a hosted
+  Smylte) would reverse "no hosted service" above: a product decision with its
+  own milestone and security review, not part of v1.
 - **Breaking changes land now.** The only installs are trial ones. Each needs a
   one-off migration script, not a supported upgrade path.
 
@@ -157,6 +162,14 @@ process:
 - 2.7 A small config file in the data dir for the operator settings the env
   file carries today: public URL, MCP on or off, Signal token, session TTL,
   CSP, kill switches (S).
+- 2.8 Hosting testers (S to M): a `deploy/smylte@.service` template that runs
+  one instance per data dir and port, and a `docs/DEPLOY.md` page on adding a
+  tester (Radicale user, hostname on the tunnel, Signal and mail left off).
+  Until 1.5 removes the storage hook, `deploy/smylte-notify` posts to port 8080
+  only, so it must reach the instance that owns the changed collection.
+  Needs 2.1. **Done:** two instances on one Pi with separate logins; an edit
+  in one never appears in the other, and each sees its own phone's edits
+  within seconds.
 
 #### 3 · What Caddy did
 
@@ -223,7 +236,8 @@ process:
 
 #### Order
 
-0 first. 1.1, 1.2, 2.1, 2.2, 3.1, 3.2 and 4.1 can start in parallel. Then 2.3 →
+0 first, then 2.1 and 2.8 at once (pulled forward 2026-12-07, so a tester can
+be hosted early). 1.1, 1.2, 2.2, 3.1, 3.2 and 4.1 can start in parallel. Then 2.3 →
 2.5 → 1.3 → 1.4 → 1.5 (with 5.1); 4.2 after 2.1; 3.5 after 4.2. 5.2 any time
 after 5.1. 6 and 7 last.
 
@@ -663,9 +677,22 @@ work.
    prompt; going direct on the home network is after v1.
 6. **No installer in v1.** The client copies itself to a fixed place, has an
    uninstall in Settings, and Linux gets a way to start without a terminal.
-7. **Code signing: Azure Trusted Signing if the owner is eligible**, otherwise
-   SignPath Foundation or Certum's open-source certificate. Prices and
-   eligibility are from memory; F1 checks them.
+7. **Code signing: as an individual (dba Ornery Labs) first, as the company
+   once it is registered.** Checked 2026-12-07 against Microsoft Learn and the
+   vendors' pages:
+   - Azure Artifact Signing (formerly Trusted Signing): US$9.99 a month, 5,000
+     signatures. Individuals qualify only in the US or Canada; organisations in
+     the US, Canada, EU, UK, Australia, New Zealand, Japan, South Korea,
+     Singapore, Switzerland, Norway and Israel. First choice where eligible.
+   - Certum's open-source certificate: EUR 25 to 69 a year, individuals only,
+     revoked if the software is "distributed commercially". Fallback for an
+     individual outside the US and Canada, until the company can use Azure.
+   - SignPath Foundation: free, but signs as "SignPath Foundation". Not used.
+   - EV certificates have not skipped SmartScreen since 2024; not worth it.
+
+   Expect SmartScreen reputation to start again when the signer changes from
+   the individual to the company, and expect an individual certificate to show
+   the legal name, not the dba (both inferred; F1 checks them).
 8. **Server data lives in a fixed folder, never the folder the user picks**
    (amends M0 2.1).
 9. **The desktop's device token moves to M2a (A5), and desktop downloads stay
@@ -760,8 +787,12 @@ database beside the browser profile, or in Dropbox if the user picked Dropbox.
   folder through a native folder picker instead of a USB stick; restore from a
   backup offered; it ends at "Pair a phone" (M). **Done:** a clean VM gets to a
   paired phone.
-- D3 Linux without a terminal (M): try the Files app's "Executable as Program"
-  plus C1's self-install; if that fails, a package format.
+- D3 Linux without a terminal (M): Files on Ubuntu 24.04 can switch on
+  "Executable as Program" and launch the binary (checked in Nautilus 46.4's
+  source), so test that plus C1's self-install; if it fails, a package format.
+  Also test the WebKitGTK sandbox: Ubuntu 24.04 restricts unprivileged user
+  namespaces by default and ships no bubblewrap profile, which may stop a
+  downloaded client's web view from starting (untested).
 
 #### E · Reach
 
@@ -771,8 +802,9 @@ database beside the browser profile, or in Dropbox if the user picked Dropbox.
 
 #### F · Signing
 
-- F1 Choose the provider and pass identity validation (S of work, weeks of
-  waiting: start now).
+- F1 Pass identity validation as an individual with the provider decision 7
+  picks (S of work, weeks of waiting: start now); check the name shown on the
+  certificate. Repeat for the company once it is registered (S).
 - F2 A `sign-windows` job in an environment restricted to main, for builds
   that publish (M to L). Work out whether a build publishes in an earlier job.
   If A1 finds SAC blocks unsigned DLLs, it signs every bundled DLL too, which
@@ -839,4 +871,3 @@ releases, unattended updates with rollback, and storage that lasts.
   the phone polls for them.
 - The storage decision after M2b C2's measurement, and whether Rev F happens.
 - How the relay is paid for and run (its uptime is now part of the product).
-- Who signs the Windows builds, and at what cost (M3 F1).
