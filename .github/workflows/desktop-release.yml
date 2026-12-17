@@ -376,11 +376,17 @@ jobs:
 
           certs=$("$tools/apksigner" verify --print-certs Smylte-android.apk)
           printf '%s\n' "$certs"
-          if printf '%s\n' "$certs" | grep -q '^Signer #2'; then
-            echo "::error::the APK has more than one signer"
+          # Older apksigner labels these lines "Signer #1 certificate ...", while
+          # build-tools 37.0.0 prints "V3.0 Signer: certificate ...", a line
+          # per signature scheme. So take every certificate digest on any
+          # signer line and require exactly one distinct certificate.
+          digests=$(printf '%s\n' "$certs" | sed -n 's/^.*Signer.*certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p' | sort -u)
+          count=$(printf '%s\n' "$digests" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::expected one signing certificate in the APK, found ${count}"
             exit 1
           fi
-          cert=$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p')
+          cert=$digests
           expected=$(printf '%s' "${EXPECTED_CERT:-}" | tr 'A-F' 'a-f' | tr -d ': ')
           if [ -n "$expected" ] && [ "$cert" != "$expected" ]; then
             echo "::error::signed with certificate ${cert:-<none>}, but ANDROID_SIGNING_CERT_SHA256 is ${expected}"
