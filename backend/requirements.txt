@@ -9,7 +9,10 @@ python-dateutil>=2.9
 # Recurrence (spec §6): expand RRULE/RDATE/EXDATE/RECURRENCE-ID against a window,
 # on top of the icalendar objects we already parse. tzdata makes bare-TZID
 # resolution (and the DST unit test) deterministic on containers lacking the OS db.
-recurring-ical-events>=3.3,<4
+# 3.6 is the first release that stamps a RECURRENCE-ID on every instance a
+# RANGE=THISANDFUTURE override covers; smylted/ical/recur.py handles both the
+# 3.6-3.9 stamping (the override's own) and 3.10's (each instance's slot).
+recurring-ical-events>=3.6,<4
 tzdata
 # Server-side rendering for passive displays (smylted/display/render.py): the
 # 1-bit and colour images a wall panel with no browser fetches instead of running
