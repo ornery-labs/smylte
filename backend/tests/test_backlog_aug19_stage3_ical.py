@@ -1135,6 +1135,45 @@ def test_a_duration_authored_instance_holds_its_exact_length_across_the_fall_bac
         f"withholds availability the owner actually has: {wrong}")
 
 
+def test_a_range_override_governs_the_length_of_every_slot_it_covers():
+    """The exact-length repair must follow the RANGE=THISANDFUTURE override to
+    the later slots it covers, not only to its own.
+
+    `recurring_ical_events` 3.10 stopped stamping those slots with the
+    override's RECURRENCE-ID: each now carries its own rule slot. Keyed on the
+    emitted value alone, every covered slot after the first matched no authored
+    override, so the repair read the MASTER — here a wall-clock DTEND, which the
+    repair leaves alone — and the 01:30 instance on the fall-back night kept
+    the library's wall-clock end, ninety real minutes instead of the thirty the
+    override authored. The same lookup flagged those slots as not overridden
+    (`test_thisandfuture_instances_get_their_own_rule_slot` in test_recur.py).
+    """
+    raw = foreign_event_raw(
+        "tfexact@x", "Nightly", dtstart="TZID=America/Chicago:20261025T013000",
+        dtend="TZID=America/Chicago:20261025T020000", rrule="FREQ=DAILY;COUNT=10",
+        vtimezone=CHICAGO_VTIMEZONE,
+        overrides=((
+            "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=America/Chicago:20261028T013000",
+            "DTSTART;TZID=America/Chicago:20261028T013000",
+            "DURATION:PT30M",
+            "SUMMARY:Nightly",
+        ),),
+    )
+    occs = expand_occurrences(raw, date(2026, 10, 25), date(2026, 11, 5))
+    covered = [o for o in occs if o.start >= "2026-10-28"]
+    assert covered and all(o.is_override for o in covered), (
+        [(o.start, o.is_override) for o in occs])
+    wrong = {
+        o.start: str(datetime.fromisoformat(o.end).astimezone(UTC)
+                     - datetime.fromisoformat(o.start).astimezone(UTC))
+        for o in covered
+        if datetime.fromisoformat(o.end).astimezone(UTC)
+        - datetime.fromisoformat(o.start).astimezone(UTC) != timedelta(minutes=30)
+    }
+    assert not wrong, (
+        f"a slot the range override covers did not get its PT30M: {wrong}")
+
+
 # ── the design review of these three fixes found four more, all pinned here ──
 #
 # Written after the fixes rather than before, and said so plainly: they came out

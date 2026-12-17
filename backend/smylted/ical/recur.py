@@ -11,7 +11,9 @@ The calendar math is delegated to ``recurring_ical_events`` (built on the same
 ``icalendar`` objects we already parse). It applies EXDATE holes, RDATE
 additions and RECURRENCE-ID overrides, and honours VALUE=DATE vs DATE-TIME,
 DTEND vs DURATION, and VTIMEZONE/TZID. Every occurrence it returns carries a
-RECURRENCE-ID equal to that instance's *original* slot — we use it as the stable
+RECURRENCE-ID — its own *original* slot, or (before 3.10) the RECURRENCE-ID of
+the RANGE=THISANDFUTURE override covering it, which ``_occurrence`` maps back to
+the slot. That slot is the stable
 anchor that both keys the UI row and (Tier 3) addresses a single instance for a
 per-occurrence edit. Two things we still do ourselves: drop CANCELLED instances,
 and refuse to enumerate a pathological RRULE (see ``_pathological_rule`` — the
@@ -124,9 +126,11 @@ def _thisandfuture_shifts(cal: Calendar) -> dict[str, timedelta]:
     Such an override (RFC 5545 §3.2.13, written by Apple Calendar and
     Thunderbird for "this and all future events") covers its own slot *and every
     later one*, so ``recurring_ical_events`` correctly emits several instances
-    from it — but every one of them carries the same RECURRENCE-ID. Knowing the
-    offset lets ``_occurrence`` subtract it back off each instance's start to
-    recover the distinct rule slot that instance actually stands for."""
+    from it. Up to 3.9 every one of them carries the same RECURRENCE-ID; knowing
+    the offset lets ``_occurrence`` subtract it back off each instance's start to
+    recover the distinct rule slot that instance actually stands for. From 3.10
+    the library stamps that slot itself, and only the override's own slot still
+    matches here (where subtracting reproduces the same value)."""
     out: dict[str, timedelta] = {}
     for comp in cal.walk("VEVENT"):
         rid, dtstart = comp.get("RECURRENCE-ID"), comp.get("DTSTART")
@@ -139,6 +143,52 @@ def _thisandfuture_shifts(cal: Calendar) -> dict[str, timedelta]:
             continue                      # mismatched pair: no meaningful offset
         out[iso] = dtstart.dt - rid.dt
     return out
+
+
+def _thisandfuture_starts(cal: Calendar) -> list[tuple[date | datetime, str]]:
+    """``(RECURRENCE-ID value, its ISO form)`` of every ``RANGE=THISANDFUTURE``
+    override, for `_governing_override`.
+
+    Needed because `recurring_ical_events` changed what it stamps on the
+    instances such an override covers. Up to 3.9 every one carried the
+    override's own RECURRENCE-ID (with ``RANGE=THISANDFUTURE``); from 3.10 each
+    carries its own rule slot and no RANGE. The second is no longer in
+    `override_anchors`, so the governing override has to be found by position
+    in the series instead of by equality."""
+    out: list[tuple[date | datetime, str]] = []
+    for comp in cal.walk("VEVENT"):
+        rid = comp.get("RECURRENCE-ID")
+        if rid is None or str(rid.params.get("RANGE", "")).upper() != "THISANDFUTURE":
+            continue
+        iso = _iso(rid)[0]
+        if iso is not None:
+            out.append((rid.dt, iso))
+    return out
+
+
+def _governing_override(rid, rid_iso: str | None, override_anchors: set[str],
+                        tf_starts: list[tuple[date | datetime, str]]) -> str | None:
+    """ISO RECURRENCE-ID of the authored override that governs this emitted
+    instance, or None when the master does.
+
+    An exact match is that override: a single-instance one, or (library 3.9 and
+    earlier) any instance a ``RANGE=THISANDFUTURE`` override covers. Otherwise
+    the instance stands for its own rule slot, and the latest
+    ``RANGE=THISANDFUTURE`` override at or before that slot governs it
+    (RFC 5545 §3.2.13: "this and future", not "this and every"). A pair that
+    cannot be compared — date beside date-time, floating beside zoned — is
+    skipped, as `_thisandfuture_shifts` skips it."""
+    if rid_iso is None:
+        return None
+    if rid_iso in override_anchors:
+        return rid_iso
+    best: tuple[date | datetime, str] | None = None
+    for tf_dt, tf_iso in tf_starts:
+        if not _same_shape(tf_dt, rid.dt) or tf_dt > rid.dt:
+            continue
+        if best is None or tf_dt > best[0]:
+            best = (tf_dt, tf_iso)
+    return best[1] if best is not None else None
 
 
 def _exact_durations(cal: Calendar, wire: dict[str | None, str]) -> dict[str | None, timedelta]:
@@ -469,32 +519,34 @@ def _repair_span(start_iso: str | None, end_iso: str | None,
 
 
 def _occurrence(comp, override_anchors: set[str], tf_shifts: dict[str, timedelta],
-                exact_durations: dict[str | None, timedelta] | None = None) -> Occurrence:
+                exact_durations: dict[str | None, timedelta] | None = None,
+                tf_starts: list[tuple[date | datetime, str]] | None = None) -> Occurrence:
     start, start_is_date = _iso(comp.get("DTSTART"))
     end, end_is_date = _end_fields(comp)
     rid = comp.get("RECURRENCE-ID")
     rid_iso = _iso(rid)[0] if rid is not None else None
+    governing = _governing_override(rid, rid_iso, override_anchors, tf_starts or [])
     if not start_is_date and not end_is_date:
         # WHICH component authored this instance's length. Not simply
         # `.get(rid_iso)`: `recurring_ical_events` stamps a RECURRENCE-ID on every
         # instance it emits, including the ones a plain series generates, so the
         # emitted value says nothing on its own about whether an override is in
         # play. `override_anchors` is the set of rids an AUTHORED override
-        # carries — so a hit means the governing component is that override (a
-        # RANGE=THISANDFUTURE one stamps its own rid on every instance it covers,
-        # which is exactly the case that must not read the master's length), and
-        # a miss means the master governs. An override that authored a DTEND is
+        # carries, and `_governing_override` adds the RANGE=THISANDFUTURE one that
+        # covers this slot when the library stamped the slot itself — exactly the
+        # case that must not read the master's length. None means the master
+        # governs. An override that authored a DTEND is
         # absent from the map and correctly yields None rather than falling back
         # to a length it does not have.
         durations = exact_durations or {}
-        governing = rid_iso if rid_iso in override_anchors else None
         end = _repair_span(start, end, durations.get(governing))
     anchor = rid_iso or start or ""
-    is_override = bool(anchor) and rid_iso in override_anchors
+    is_override = bool(anchor) and governing is not None
     shift = tf_shifts.get(rid_iso) if rid_iso is not None else None
     if shift is not None and comp.get("DTSTART") is not None:
-        # A RANGE=THISANDFUTURE override stamps its own RECURRENCE-ID on every
-        # instance it covers. Undoing the offset it applied recovers the rule
+        # Up to library 3.9, a RANGE=THISANDFUTURE override stamps its own
+        # RECURRENCE-ID on every instance it covers (3.10 stamps each slot, which
+        # misses `tf_shifts` except on the override's own slot). Undoing the offset it applied recovers the rule
         # slot *this* instance stands for — the anchor the master's RRULE
         # actually generates, so it is both unique per instance and the value an
         # EXDATE or a new override has to carry to address it. (For the override's
@@ -577,6 +629,7 @@ def expand_occurrences(
         raise ValueError(f"refusing to expand recurrence: {why}")
     override_anchors = _override_anchors(cal)
     tf_shifts = _thisandfuture_shifts(cal)
+    tf_starts = _thisandfuture_starts(cal)
     exact_durations = _exact_durations(cal, wire_durations(raw_ics))
     query = recurring_ical_events.of(cal, components=["VEVENT"])
     try:
@@ -598,7 +651,7 @@ def expand_occurrences(
     for comp in comps:
         if str(comp.get("STATUS") or "").upper() == "CANCELLED":
             continue
-        occ = _occurrence(comp, override_anchors, tf_shifts, exact_durations)
+        occ = _occurrence(comp, override_anchors, tf_shifts, exact_durations, tf_starts)
         if occ.recurrence_id in seen:
             # The anchor keys the UI row and addresses the instance for a
             # per-occurrence edit or delete, so a duplicate is not cosmetic: two
