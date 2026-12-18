@@ -373,9 +373,9 @@ export const PRESETS: readonly CustomTheme[] = [
     // notes. Its tokens are tokens.css's base `:root` blocks, untouched, so it
     // needs no CSS of its own: applyDesign takes `data-surface` off <html>,
     // which switches Field notes off, and what is left is exactly that design.
-    // The slug is only an identifier; the name is the owner's to write.
+    // The slug is only an identifier; the name is the owner's.
     id: 'preset:refined',
-    name: '[placeholder: name of the Sep 2026 design]',
+    name: 'Refined',
     base: 'light',
     light: { ...REFINED_COLOURS.light, ...REFINED_SHARED },
     dark: { ...REFINED_COLOURS.dark, ...REFINED_SHARED },

@@ -553,14 +553,16 @@ visible, because opening a link publishes nothing.
 
 ## Appearance
 
-Three designs ship. **Smylte** is the default: warm off-white, one orange accent,
-Newsreader for reading, Hanken Grotesk for interface, JetBrains Mono for labels
+Four designs ship. **Smylte**, the default, is Field notes; `docs/fieldnotes-gaps.md`
+lists where the app departs from it. **Refined** is the September 2026 design
+that was the default before it: warm off-white, one orange accent, Newsreader
+for reading, Hanken Grotesk for interface, JetBrains Mono for labels
 and figures, with a radius scale, soft shadows and eased motion. The app's sizes
 were set for Inter, and Hanken sets smaller and lighter, so sans text is
 x-height-normalised (`font-size-adjust`, `--sans-adjust`) rather than resized.
 Serif and mono reset it to `none`, and only Hanken gets it. **Classic** is the
 earlier design, kept exactly: Fraunces, Inter, sharp corners, uppercase mono
-controls, hard shadows, no entrance motion. Its palette is the default's, and
+controls, hard shadows, no entrance motion. Its palette is Refined's, and
 what it restores beyond tokens lives in `styles/classic.css` as the old value of
 each lever `app.css` reads. **Workspace** is neutral greys, a blue accent and one
 system sans.

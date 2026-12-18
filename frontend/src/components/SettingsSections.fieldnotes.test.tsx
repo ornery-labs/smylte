@@ -74,7 +74,7 @@ describe('Notifications under Field notes', () => {
 
   it('drops the line that says the server sets the token, like the other explanations', () => {
     show({ tokenSet: true, tokenEnv: true })
-    expect(screen.queryByText(/Set on the server by SMYLTE_SIGNAL_TOKEN/)).toBeNull()
+    expect(screen.queryByText(/Set by SMYLTE_SIGNAL_TOKEN/)).toBeNull()
     expect(document.getElementById('notif-token')).toBeDisabled()
   })
 })

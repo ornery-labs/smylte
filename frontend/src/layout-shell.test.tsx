@@ -365,7 +365,7 @@ describe('switching', () => {
 })
 
 describe('how Today uses a wide window', () => {
-  const row = () => screen.getByRole('button', { name: /the row's button name/ })
+  const row = () => screen.getByRole('button', { name: 'Today in a wide window: split or centered' })
 
   async function openAppearance() {
     await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
@@ -375,11 +375,11 @@ describe('how Today uses a wide window', () => {
   it('writes the choice, caches it and keeps settings open', async () => {
     render(<App />)
     await openAppearance()
-    expect(row()).toHaveTextContent('the day and the calendar side by side')
+    expect(row()).toHaveTextContent('Split')
     await userEvent.click(row())
     expect(m.putSettings).toHaveBeenCalledWith({ today_wide: 'centred' })
     expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('centred')
-    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+    expect(row()).toHaveTextContent('Centered')
     await userEvent.click(row())
     expect(m.putSettings).toHaveBeenLastCalledWith({ today_wide: 'split' })
     expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('split')
@@ -389,7 +389,7 @@ describe('how Today uses a wide window', () => {
     m.getSettings.mockResolvedValue({ today_wide: 'centred' })
     render(<App />)
     await openAppearance()
-    await waitFor(() => expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window"))
+    await waitFor(() => expect(row()).toHaveTextContent('Centered'))
     expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('centred')
 
     // Another device cleared it: the next read applies the default rather
@@ -401,7 +401,7 @@ describe('how Today uses a wide window', () => {
       await new Promise((r) => setTimeout(r, 400))
     })
     await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(row()).toHaveTextContent('the day and the calendar side by side'))
+    await waitFor(() => expect(row()).toHaveTextContent('Split'))
     expect(localStorage.getItem(TODAY_WIDE_KEY)).toBe('split')
   })
 
@@ -410,7 +410,7 @@ describe('how Today uses a wide window', () => {
     m.getSettings.mockReturnValue(new Promise(() => {}))
     render(<App />)
     await openAppearance()
-    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+    expect(row()).toHaveTextContent('Centered')
   })
 
   it('has no row under Classic', async () => {
@@ -419,6 +419,6 @@ describe('how Today uses a wide window', () => {
     await waitFor(() => expect(document.querySelector('.topbar')).not.toBeNull())
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
     await userEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
-    expect(screen.queryByRole('button', { name: /the row's button name/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Today in a wide window: split or centered' })).toBeNull()
   })
 })

@@ -89,7 +89,7 @@ describe('<DeveloperSection>', () => {
   it('offers the desk face at the one panel and the two turns it is drawn for', async () => {
     render(<DeveloperSection />)
     await userEvent.click(screen.getByRole('button', { name: '0°' }))     // 90°
-    await userEvent.click(screen.getByRole('button', { name: '[placeholder: the wall display face]' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Any display' }))
     const all = shots()
     expect(all).toHaveLength(1)
     const q = paramsOf(all[0])
@@ -101,7 +101,7 @@ describe('<DeveloperSection>', () => {
     expect(paramsOf(shots()[0]).get('rotate')).toBe('180')
     await userEvent.click(screen.getByRole('button', { name: '180°' }))
     expect(paramsOf(shots()[0]).get('rotate')).toBe('0')
-    await userEvent.click(screen.getByRole('button', { name: '[placeholder: the desk unit face]' }))
+    await userEvent.click(screen.getByRole('button', { name: 'The desk unit' }))
     expect(shots().length).toBeGreaterThan(6)
     expect(paramsOf(shots()[0]).has('face')).toBe(false)
     expect(paramsOf(shots()[0]).get('palette')).toBe('eink')

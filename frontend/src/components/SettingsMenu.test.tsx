@@ -581,18 +581,18 @@ describe('<SettingsMenu> planning the work you answer with today', () => {
 
 describe('<SettingsMenu> how Today uses a wide window', () => {
   beforeEach(() => stubMatchMedia(false))
-  const row = () => within(panel()).queryByRole('button', { name: /the row's button name/ })
+  const row = () => within(panel()).queryByRole('button', { name: 'Today in a wide window: split or centered' })
 
   it('shows the row under the sidebar layout, naming the current value', async () => {
     show({ todayWide: 'centred', onToggleTodayWide: vi.fn() })
     await userEvent.click(nav('Appearance'))
-    expect(row()).toHaveTextContent("Today's two columns (the day and its calendar) centred on a wide window")
+    expect(row()).toHaveTextContent('Centered')
   })
 
   it('reads an unset value as the split', async () => {
     show({ onToggleTodayWide: vi.fn() })
     await userEvent.click(nav('Appearance'))
-    expect(row()).toHaveTextContent('the day and the calendar side by side')
+    expect(row()).toHaveTextContent('Split')
   })
 
   it('is absent under Classic, which has no split', async () => {
@@ -643,9 +643,9 @@ describe('<SettingsMenu> tidied', () => {
     cleanup()
     show({ todayWide: 'split', onToggleTodayWide: vi.fn() })
     await userEvent.click(nav('Appearance'))
-    expect(within(panel()).getByRole('button', { name: /the row's button name/ })).toBeInTheDocument()
+    expect(within(panel()).getByRole('button', { name: 'Today in a wide window: split or centered' })).toBeInTheDocument()
     expect(within(panel()).getByText(
-      /hint saying what split and centred do.*Default: \[placeholder: value name, the day and the calendar side by side\]\./,
+      /Split shows the day beside.*Default: Split\./,
     )).toBeInTheDocument()
     expect(within(panel()).getByText(/Light or dark.*Default: Light\./)).toBeInTheDocument()
     await userEvent.click(nav('Tasks'))

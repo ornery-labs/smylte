@@ -10,21 +10,7 @@ Replace a placeholder by editing its key in `frontend/src/i18n/en.ts` and
 
 ## Placeholders
 
-| Screen | Purpose | Key |
-|---|---|---|
-| Settings → Appearance, theme picker | The name of the Sep 2026 design, now a preset beside Classic and Workspace | `PRESETS` in `frontend/src/appearance.ts` (`preset:refined`; preset names are not in the catalogue, like "Classic" and "Workspace") |
-| Settings → Notifications | The line under the token when the server's environment sets it | `notif.token.env` |
-| Settings → Notifications (German only) | The line under the token field: how to get a token from signal-bot (the English text is real copy) | `notif.token.hint` in `de.ts` |
-| Settings → Displays, previews | The label of the switch that picks which face the previews draw | `dev.face` |
-| Settings → Displays, previews | The switch's option for the wall display's face | `dev.face.wall` |
-| Settings → Displays, previews | The switch's option for the desk unit's face | `dev.face.desk` |
-| Tasks, wide window, divider | The accessible name of the handle that resizes the two panes (Today's split uses it too) | `split.resize` |
-| Tasks, wide window, right pane | The one short line in the empty right pane when no task is open (shown under the presets; Field notes draws a picture instead) | `tasks.pane.empty` |
-| Settings → Appearance | The label of the row for how Today uses a wide window | `settings.todayWide` |
-| Settings → Appearance | That row's button name; it must contain both value words, like "Sidebar or classic layout" | `settings.todayWide.aria` |
-| Settings → Appearance | The line under that row, saying what split and centred do on a wide window (removed under Field notes only) | `settings.todayWide.hint` |
-| Settings → Appearance | The row's value: the day and the calendar side by side | `todayWide.split` |
-| Settings → Appearance | The row's value: Today's two columns (the day and its calendar) centred on a wide window | `todayWide.centred` |
+None at the moment.
 
 ## Changed for Signal
 
@@ -40,7 +26,7 @@ Notifications now go through the owner's signal-bot instead of a Telegram bot. s
 | Settings → Notifications | `notif.token.placeholder` | Paste a token from @BotFather | Paste a token from signal-bot |
 | Settings → Notifications | `notif.token.stored` | Stored — bot {bot} | Stored |
 | Settings → Notifications | `notif.token.hint` | Create a bot with @BotFather and paste its token. It isn’t shown again after saving. | Run signal-bot source add Smylte and paste the token it prints. It isn’t shown again after saving. |
-| Settings → Notifications | `notif.token.env` (new) | none | [placeholder: Set on the server by SMYLTE_SIGNAL_TOKEN.] |
+| Settings → Notifications | `notif.token.env` (new) | none | Set by SMYLTE_SIGNAL_TOKEN in the server environment. |
 | Settings → Notifications, test message | none: backend sentence in `backend/smylted/notify/scheduler.py` | No bot token set. Create a bot with @BotFather and paste its token. | No signal-bot token is set. Add Smylte as a source on the bot (signal-bot source add Smylte), then paste the token it prints. |
 | Settings → Notifications, test message | none: backend sentence in `backend/smylted/notify/scheduler.py` | Sent to chat {chat}. | Sent. |
 | Settings → Notifications, test message | none: backend sentence in `backend/smylted/notify/scheduler.py` | (after a refused send) . Check the chat id, and make sure you have messaged the bot at least once — a bot cannot open a conversation. | (after the bot answers 401 or 403) . Check the token, and that the Smylte source is enabled on the bot. A 422 shows the bot's own sentence and no hint, and so does any other refusal. |

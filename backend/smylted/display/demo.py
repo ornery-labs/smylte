@@ -1,10 +1,9 @@
 """The desk face's demo day, for the previews (`preview.py`). Nothing of the
-owner's: his own data reaches the desk face through Settings → Developer.
+owner's: the previews in Settings → Displays draw the owner's own data instead.
 
 The four tasks, their lists and "11:59 PM" are the approved Field notes Today
-mockup's. Everything the mockup does not name is a visible `[placeholder: …]`,
-because every word the owner reads on a preview is either his or marked as not
-yet written: the display's name, the two habits and the holiday.
+mockup's. The display's name, the holiday calendar, the two habits and the
+holiday were written for the demo.
 
 The day is plan-ordered as the mockup lists it, with the habits between the
 tasks, so the three previews of Today step through it: nothing done, the first
@@ -32,7 +31,7 @@ LANGUAGE = "en"
 TIME_FORMAT = "12h"
 
 DISPLAY = {
-    "name": "[placeholder: display name]",
+    "name": "Desk",
     "palette": "eink", "refresh_seconds": 300, "rotation": 0,
     # Off, so the previews show the strikes (see the module docstring).
     "hide_done_habits": False, "hide_done_tasks": False,
@@ -43,16 +42,16 @@ LISTS = (
     {"id": "yearbook", "name": "Yearbook", "color": None},
     {"id": "psych", "name": "Psych", "color": None},
 )
-HOLIDAYS = {"id": "holidays", "name": "[placeholder: holiday calendar]", "color": None}
+HOLIDAYS = {"id": "holidays", "name": "Holidays", "color": None}
 
 # The day, in plan order: (kind, title, list, uid, estimate in minutes).
 ROWS = (
     ("task", "Annotated bibliography", "comp-i", "demo-1", 45),
     ("task", "Finish 18-19 Academics spread", "yearbook", "demo-2", 90),
-    ("habit", "[placeholder: first habit]", None, None, None),
+    ("habit", "Read 20 pages", None, None, None),
     ("task", "Analysis essay outline", "comp-i", "demo-3", 60),
     ("task", "Psych Unit 5 review", "psych", "demo-4", 30),
-    ("habit", "[placeholder: second habit]", None, None, None),
+    ("habit", "Evening walk", None, None, None),
 )
 # How many of ROWS are done, front first, in each preview of Today.
 DONE = {"0": 0, "half": 3, "all": len(ROWS)}
@@ -107,7 +106,7 @@ def events(day: str) -> list[dict[str, Any]]:
                  if (first + timedelta(days=i)).isoweekday() == 4]
     holiday = thursdays[3]
     out = [e for e in out if e["day"] != holiday.isoformat()]
-    out.append(_event(holiday, "[placeholder: holiday]", "holidays"))
+    out.append(_event(holiday, "Holiday", "holidays"))
     # A three-day span from the 18th, and two more on its first day.
     span = first.replace(day=18)
     for i in range(3):

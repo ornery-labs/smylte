@@ -151,8 +151,8 @@ describe('<SettingsMenu> under Field notes', () => {
     await userEvent.click(nav('Appearance'))
     const p = panel()
     // The row is there, so the absence below is the hint's and not the row's.
-    expect(within(p).getByRole('button', { name: /the row's button name/ })).toBeInTheDocument()
-    expect(within(p).queryByText(/hint saying what split and centred do/)).not.toBeInTheDocument()
+    expect(within(p).getByRole('button', { name: 'Today in a wide window: split or centered' })).toBeInTheDocument()
+    expect(within(p).queryByText(/Split shows the day beside/)).not.toBeInTheDocument()
     expect(p.textContent).not.toMatch(/Default:/)
   })
 

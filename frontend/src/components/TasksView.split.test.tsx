@@ -53,7 +53,7 @@ const alpha = task({ uid: 'a1', summary: 'Alpha', due: today() })
 const bravo = task({ uid: 'b1', summary: 'Bravo', due: today() })
 const charlie = task({ uid: 'c1', summary: 'Charlie', due: today() })
 
-const PANE_EMPTY = '[placeholder: one short line in the empty right pane of Tasks, naming the state (no task open), not an instruction]'
+const PANE_EMPTY = 'No task selected.'
 
 /** The window's width, as `useMinWidth` reads it. */
 function width(w: number, notify = true) {
@@ -140,7 +140,7 @@ describe('<TasksView> split: the empty pane', () => {
     expect(blank).toHaveTextContent(PANE_EMPTY)
     expect(blank.querySelector('.view-drawing')).toBeNull()
     // Beside the list, after the divider.
-    expect(screen.getByRole('separator', { name: /placeholder/ })).toHaveAttribute('aria-controls', 'tasks-list-pane')
+    expect(screen.getByRole('separator', { name: 'Resize panes' })).toHaveAttribute('aria-controls', 'tasks-list-pane')
     expect(document.querySelector('.work')).toHaveAttribute('data-split')
   })
 
