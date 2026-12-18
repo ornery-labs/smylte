@@ -198,7 +198,7 @@ def _rt(request: Request):
     rt = getattr(request.app.state, "mail", None)
     if rt is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "email ingestion is not initialised")
+                            "email ingestion is not initialized")
     return rt
 
 

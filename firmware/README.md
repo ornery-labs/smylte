@@ -544,7 +544,7 @@ last frame`.
 | `waking: the server is not answering` | The Pi was started with the key, and 10 min later the server still does not answer. The glass keeps the "Off" screen | `systemctl status smylte` |
 | `fast refresh is off: this panel looks like a pre-2023 batch; see firmware/README.md` (later `· fast refresh is off (see firmware/README.md)`) | The batch guard turned quick refresh off | See "What it does". `panel-setup.sh --reset-refresh` clears it |
 | `/dev/spidev0.0: missing` | SPI is off | Enable it (setup step 3) and reboot |
-| `no GPIO chip labelled 'pinctrl-rp1'` | This is not a Pi 5 | Run `gpiodetect` to see what is there |
+| `no GPIO chip labeled 'pinctrl-rp1'` | This is not a Pi 5 | Run `gpiodetect` to see what is there |
 | `held by another program` | Something else has the panel's GPIO lines | `gpioinfo` names it. Stop it |
 | `permission denied` | The service lacks the `gpio` or `spi` group, or the sandbox blocks the device | Re-run `panel-setup.sh`. See "Checks only hardware can settle" |
 | `BUSY stayed low for … during power-on` | The panel has no power, or BUSY is not wired | On the HAT, check that it is fully seated and PWR is BCM18. On the Pico module, check the 3V3 lead to pins 36 and 39, the RST lead, and BUSY |

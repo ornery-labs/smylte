@@ -223,7 +223,7 @@ def build_tools(api) -> dict[str, Tool]:
 
     @tool(
         "smylte_list_lists", "List task lists",
-        "Every task list, with its colour and how many tasks are open in it. "
+        "Every task list, with its color and how many tasks are open in it. "
         "Start here: the other task tools need a list id.",
         _obj({}),
     )
@@ -237,7 +237,7 @@ def build_tools(api) -> dict[str, Tool]:
         _obj({
             "name": _COLLECTION_NAME,
             "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$",
-                      "description": "Hex colour, #RRGGBB or #RRGGBBAA."},
+                      "description": "Hex color, #RRGGBB or #RRGGBBAA."},
         }, ["name"]),
         scope=SCOPE_WRITE, read_only=False,
     )
@@ -245,8 +245,8 @@ def build_tools(api) -> dict[str, Tool]:
         return api.create_list(name=name, color=color)
 
     @tool(
-        "smylte_update_list", "Rename or recolour a task list",
-        "Rename a task list or change its colour. Written to the server, so "
+        "smylte_update_list", "Rename or recolor a task list",
+        "Rename a task list or change its color. Written to the server, so "
         "other CalDAV clients see it.",
         _obj({"list_id": _LIST_ID,
               "name": _COLLECTION_NAME,
@@ -283,7 +283,7 @@ def build_tools(api) -> dict[str, Tool]:
             "list_id": {**_LIST_ID,
                         "description": _LIST_ID["description"] + " Omit to span every list."},
             "include_done": {"type": "boolean", "default": False,
-                             "description": "Include completed and cancelled tasks."},
+                             "description": "Include completed and canceled tasks."},
             "include_parked": {"type": "boolean", "default": False,
                                "description": "Include tasks the owner has parked "
                                               "(set aside without finishing)."},
@@ -420,7 +420,7 @@ def build_tools(api) -> dict[str, Tool]:
 
     @tool(
         "smylte_cancel_task", "Mark a task won't-do",
-        "Mark a task cancelled — kept for the record, but out of the active "
+        "Mark a task canceled — kept for the record, but out of the active "
         "list. Use smylte_delete_task to remove it entirely.",
         _obj({"list_id": _LIST_ID, "uid": {"type": "string"}}, ["list_id", "uid"]),
         scope=SCOPE_WRITE, read_only=False, idempotent=True,
@@ -438,7 +438,7 @@ def build_tools(api) -> dict[str, Tool]:
         "— smylte_cancel_task is won't-do, and it reads as a verdict, which is "
         "why the owner needed a neutral option. Parking is NOT completing: never "
         "report a parked task as done.\n\n"
-        "Smylte-only. Unlike completing or cancelling, this writes nothing to "
+        "Smylte-only. Unlike completing or canceling, this writes nothing to "
         "the calendar server, so the owner's other apps — Tasks.org, "
         "Thunderbird, their phone — will still show a parked task as open. Say "
         "so if it matters to what they asked.",
@@ -745,7 +745,7 @@ def build_tools(api) -> dict[str, Tool]:
 
     @tool(
         "smylte_list_calendars", "List calendars",
-        "Every calendar, with its colour and event count. The other event tools "
+        "Every calendar, with its color and event count. The other event tools "
         "need a calendar id from here.",
         _obj({}),
     )
@@ -765,8 +765,8 @@ def build_tools(api) -> dict[str, Tool]:
         return api.create_calendar(name=name, color=color)
 
     @tool(
-        "smylte_update_calendar", "Rename or recolour a calendar",
-        "Rename a calendar or change its colour. Written to the server, so "
+        "smylte_update_calendar", "Rename or recolor a calendar",
+        "Rename a calendar or change its color. Written to the server, so "
         "other CalDAV clients see it. Does not touch the events on it.",
         _obj({"calendar_id": _CAL_ID,
               "name": _COLLECTION_NAME,

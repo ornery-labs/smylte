@@ -278,7 +278,7 @@ def find_chip(gpiod, label: str = CHIP_LABEL, paths=None) -> str:
         return found[0]
     if found:
         raise HardwareMissing(
-            "GPIO chip", f"{len(found)} chips are labelled {label!r} "
+            "GPIO chip", f"{len(found)} chips are labeled {label!r} "
                          f"({', '.join(found)}); expected one")
     if denied:
         # Every chip node has the same owner and mode, so one this process may
@@ -288,7 +288,7 @@ def find_chip(gpiod, label: str = CHIP_LABEL, paths=None) -> str:
                          "the service needs group `gpio` and "
                          "DeviceAllow=char-gpiochip, or the sandbox blocks the "
                          "device")
-    hint = (f"no GPIO chip labelled {label!r} — this is not a Pi 5, or "
+    hint = (f"no GPIO chip labeled {label!r} — this is not a Pi 5, or "
             "`gpiodetect` will show what is there")
     if errors:
         hint += "; could not open: " + "; ".join(errors[:3])

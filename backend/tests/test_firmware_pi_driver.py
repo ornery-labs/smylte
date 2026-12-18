@@ -978,7 +978,7 @@ def test_find_chip_with_a_chip_that_fails_otherwise_is_not_called_a_permission_p
                   denied_errno=errno.EIO)
     with pytest.raises(E.HardwareMissing) as info:
         E.find_chip(g.module, paths=[a])
-    assert "no GPIO chip labelled" in str(info.value)
+    assert "no GPIO chip labeled" in str(info.value)
     assert "could not open" in str(info.value)
     assert "permission denied" not in str(info.value)
 

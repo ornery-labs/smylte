@@ -138,7 +138,7 @@ describe('<SettingsMenu> under Field notes', () => {
     expect(p.textContent).not.toMatch(/Default:/)
     expect(within(p).queryByText(/Sidebar puts the views/)).not.toBeInTheDocument()
     expect(within(p).queryByText(/Light or dark, on every device/)).not.toBeInTheDocument()
-    expect(within(p).queryByText(/Colour, type and spacing/)).not.toBeInTheDocument()
+    expect(within(p).queryByText(/Color, type and spacing/)).not.toBeInTheDocument()
     expect(within(p).queryByText(/Sets the order in the sidebar/)).not.toBeInTheDocument()
     expect(within(p).queryByText(/taskbar icon comes from/)).not.toBeInTheDocument()
     expect(within(p).queryByText(/Wayland/)).not.toBeInTheDocument()

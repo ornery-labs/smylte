@@ -84,7 +84,7 @@ describe('inside the Windows client', () => {
     vi.mocked(readState).mockResolvedValue(host())
     render(<DesktopSection />)
     await screen.findByLabelText('System title bar')
-    expect(screen.getByText(/Windows title bar colour/)).toBeInTheDocument()
+    expect(screen.getByText(/Windows title bar color/)).toBeInTheDocument()
     expect(screen.queryByText(/after a restart/)).not.toBeInTheDocument()
   })
 })
@@ -117,7 +117,7 @@ describe('inside the Linux client', () => {
     await screen.findByLabelText('System title bar')
     expect(screen.getByText(/window manager draw the title bar/)).toBeInTheDocument()
     expect(screen.getByText(/after a restart/)).toBeInTheDocument()
-    expect(screen.queryByText(/Windows title bar colour/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Windows title bar color/)).not.toBeInTheDocument()
   })
 
   it('keeps the plate names, which are colours and not operating systems', async () => {
@@ -156,7 +156,7 @@ describe('the title bar', () => {
 
     await screen.findByLabelText('App icon')
     expect(screen.queryByLabelText('System title bar')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Windows title bar colour/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Windows title bar color/)).not.toBeInTheDocument()
   })
 
   it('applies at once and then takes the host answer over its own guess', async () => {

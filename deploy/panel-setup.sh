@@ -210,7 +210,7 @@ preflight() {
   done
   if command -v gpiodetect >/dev/null; then
     if [ "$(gpiodetect 2>/dev/null | grep -c '\[pinctrl-rp1\]')" -eq 1 ]; then
-      echo "  ✓ one GPIO chip labelled pinctrl-rp1"
+      echo "  ✓ one GPIO chip labeled pinctrl-rp1"
     else
       echo "  ✗ gpiodetect does not show exactly one [pinctrl-rp1] — is this a Pi 5?"; bad=1
     fi
