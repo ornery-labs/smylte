@@ -695,13 +695,18 @@ ink and its tick in coral ink on a paper plate, drawn once in
 file from it and the Field notes tokens: the favicon (light and dark), the Apple
 touch icon, the Windows `.ico` files, the Linux PNGs and SVGs and the Android
 launcher layers. `backend/tests/test_app_icon.py` fails if a committed one is
-not what the source makes now. It departs from the design system's favicon rule
-on the owner's choice (`docs/fieldnotes-gaps.md`). Windows composites the file
+not what the source makes now. The Android launcher layers differ, to follow
+the Ornery Labs icon spec and sit with the pack's other icons: a `--bg-elev`
+plate, a dark version through `values-night/`, and a frame that opens where
+the tick runs out past its corner, so the coral keeps half a grid unit clear of
+the ink. The monochrome layer for themed icons keeps the closed frame. The
+drawn check departs from the design system's favicon rule on the owner's choice
+(`docs/fieldnotes-gaps.md`). Windows composites the file
 literally, and a `.ico` has one image per size and no light/dark variant. No
 Field notes colour clears 3:1 on both taskbar themes, but the check does not
 need one: on a light taskbar its ink frame is the edge (13.5:1), on a dark one
 its paper plate is (14.0:1). So the compiled icon is the paper variant, the same
-icon the web, iOS and Android show. Following the theme is possible only at
+icon the web and iOS show. Following the theme is possible only at
 runtime. On Windows 11 the grouped taskbar button takes its icon from a Start
 menu shortcut, never from the window, so that shortcut is an opt-in toggle. GTK
 sets icons by name, so Linux gets more for free, and its toggle writes the

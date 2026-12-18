@@ -119,6 +119,14 @@ app icon: the wordmark's letter and its period, unless the app has a signature
 mark; Smylte's is its drawn check, the CheckInk frame in --fg and its tick in
 --accent on a --bg plate, with a heavier pen from 40px down."
 
+On 18 Dec the Android launcher icon moved to the Ornery Labs icon spec, which
+the pack's icons have followed since 17 Dec. It has a `--bg-elev` plate,
+because a `--bg` plate vanished against a paper-coloured wallpaper, and a dark
+version (dark `--fg` and `--accent` on dark `--bg-float` moved 12% toward dark
+`--fg`). Its frame opens where the tick runs out past the corner, so the coral
+keeps half a grid unit clear of the ink. The other platforms' icons are
+unchanged.
+
 ## Drawing a new subject
 
 Subjects 4 to 14 inherit the rules the first three were redrawn to. They are

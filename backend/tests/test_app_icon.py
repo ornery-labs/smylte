@@ -35,8 +35,36 @@ def test_the_tokens_come_from_both_field_notes_blocks():
     assert {k: tokens[B.LIGHT][k] for k in ("--bg", "--bg-elev", "--fg", "--accent", "--accent-fill")} == {
         "--bg": "#F3EDE1", "--bg-elev": "#FBF8F1", "--fg": "#2A2622",
         "--accent": "#A3432A", "--accent-fill": "#E27B5B"}
-    assert {k: tokens[B.DARK][k] for k in ("--bg", "--fg", "--accent")} == {
-        "--bg": "#272420", "--fg": "#EFE8DC", "--accent": "#F09C7E"}
+    assert {k: tokens[B.DARK][k] for k in ("--bg", "--bg-float", "--fg", "--accent")} == {
+        "--bg": "#272420", "--bg-float": "#3B362F", "--fg": "#EFE8DC", "--accent": "#F09C7E"}
+
+
+def test_the_launcher_colours_are_the_ornery_labs_icon_specs():
+    """Pinned on purpose: the pack's light and night colours, which IconDriftTest
+    restates. The night plate is dark bg-float moved 12% toward dark fg."""
+    light, night = B.launcher_colours(B.read_tokens())
+    assert light == {"icon_plate": "#FBF8F1", "icon_ink": "#2A2622", "icon_coral": "#A3432A"}
+    assert night == {"icon_plate": "#514B44", "icon_ink": "#EFE8DC", "icon_coral": "#F09C7E"}
+
+
+def test_the_launcher_frame_opens_so_the_coral_keeps_clear_of_the_ink():
+    """The source's own frame crosses the tick; the launcher's keeps half a pack
+    grid unit, 0.95 dp, between their edges. 0.01 dp is the source's two-decimal
+    rounding."""
+    _, frame, tick = B.read_source()
+    B.check_launcher_cut(frame, tick)
+    pens = (frame.full + tick.full) / 2
+    assert B.clearance(frame.d, tick.d) < pens
+    assert "Z" not in frame.launcher
+    assert (B.clearance(frame.launcher, tick.d) - pens) * B.ANDROID_SCALE >= 0.95 - 0.01
+
+
+def test_a_launcher_frame_that_is_not_the_opening_is_refused(tmp_path):
+    launcher = B.read_source()[1].launcher
+    moved = launcher[:-1] + ("1" if launcher[-1] != "1" else "2")
+    root = _source_with(tmp_path, f'data-launcher-d="{launcher}"', f'data-launcher-d="{moved}"')
+    with pytest.raises(SystemExit, match="data-launcher-d must be the frame opened"):
+        B.check_launcher_cut(*B.read_source(root)[1:])
 
 
 def test_the_source_is_the_paper_variant_in_the_tokens_colours():
@@ -76,7 +104,7 @@ def test_the_art_clears_every_floor_and_keeps_clear_of_corners_and_masks(built):
 
 def test_build_makes_every_platforms_file_and_nothing_else(built):
     out, _, _ = built
-    expected = {B.FAVICON, B.TOUCH, B.COLORS, f"{B.DESKTOP}/app.ico",
+    expected = {B.FAVICON, B.TOUCH, B.COLORS, B.COLORS_NIGHT, f"{B.DESKTOP}/app.ico",
                 f"{B.DRAWABLE}/ic_launcher_foreground.xml", f"{B.DRAWABLE}/ic_launcher_monochrome.xml"}
     expected |= {f"{B.ICONS}/icon-{v}.ico" for v in ("ink", "accent", "mark")}
     for stem in ("paper", "ink", "accent", "mark"):

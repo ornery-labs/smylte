@@ -4,7 +4,8 @@
     python -m dev.build_app_icon --check    # exit non-zero if any is stale
 
 The icon is the drawn check: the app's own CheckInk frame in ink and its tick
-in coral ink, on a paper plate. `brand/app-icon.svg` is the only place it is
+in coral ink, on a paper plate (on Android, the Ornery Labs icon spec's light
+and dark plates; see below). `brand/app-icon.svg` is the only place it is
 drawn. Everything below is made from that file and the Field notes tokens in
 `frontend/src/styles/ds/themes.css`, and committed:
 
@@ -19,7 +20,8 @@ drawn. Everything below is made from that file and the Field notes tokens in
     desktop/Smylte.Desktop.Linux/icons/{paper,ink,accent,mark}.svg
     android/src/main/res/drawable/ic_launcher_foreground.xml
     android/src/main/res/drawable/ic_launcher_monochrome.xml
-    android/src/main/res/values/colors.xml      the icon_plate value only
+    android/src/main/res/values/colors.xml      the three icon_* values only
+    android/src/main/res/values-night/colors.xml  the same three, dark
 
 Nothing imports this at runtime and CI never writes with it. CI runs
 `--check` instead, through `backend/tests/test_app_icon.py`, and the desktop
@@ -47,13 +49,28 @@ check does not need one. On a light taskbar the paper plate disappears and
 the ink frame (13.5:1) is the edge; on a dark one the plate (14.0:1) is. So
 the compiled default, which Explorer, a desktop shortcut and a pinned entry
 show and none of which can follow the theme, is the paper variant, the same
-icon the web, iOS and Android get. A running process can follow the theme, so
+icon the web and iOS get. A running process can follow the theme, so
 `IconLibrary.cs` switches between the four at runtime:
 
     paper    bg plate, fg frame, accent tick              (light tokens)
     ink      bg plate, fg frame, accent tick              (dark tokens)
     accent   accent-fill plate, fg frame, bg-elev tick    (light tokens)
     mark     no plate, accent frame, accent-fill tick     (light tokens)
+
+**Android follows the Ornery Labs icon spec.** On a phone the icon sits with
+the other Ornery Labs apps' icons, so its launcher layers take the pack's rules
+(17 Dec 2026) rather than the paper variant's. The plate is bg-elev, because a
+bg plate vanished against a paper-coloured wallpaper. There is a dark version:
+`values-night/` holds dark fg ink and dark accent coral on dark bg-float moved
+12% toward dark fg (#514B44), the pack's night plate. And the coral keeps half
+a grid unit clear of the ink: the pack draws on a 24-unit grid at 1.9 dp, so
+0.95 dp. The tick runs out past the frame's top-right corner, so on Android the
+frame opens there instead, with round ends. That opening is the source's
+`data-launcher-d`, which `check_launcher_cut` holds to the frame and the tick.
+The monochrome layer for themed icons keeps the closed frame. Launcher3 caches
+an app's drawn icon and leaves night mode out of the cache key, so the home
+screen can keep the icon of the mode it was cached in until the cache is next
+refreshed, as an update of the app does.
 
 **Why the source carries colours at all.** So it can be opened and looked at.
 They are the paper variant's, and `read_source` refuses to run if they differ
@@ -122,6 +139,7 @@ ICONS = "desktop/Smylte.Desktop/icons"
 LINUX = "desktop/Smylte.Desktop.Linux/icons"
 DRAWABLE = "android/src/main/res/drawable"
 COLORS = "android/src/main/res/values/colors.xml"
+COLORS_NIGHT = "android/src/main/res/values-night/colors.xml"
 
 UNIT = 64            # the source's canvas
 CANVAS = 256         # the Linux SVGs' canvas
@@ -148,6 +166,14 @@ LINUX_SIZES = (256, 128, 64, 48, 32, 24, 16)
 ANDROID_SCALE = 1.04
 ANDROID_SHIFT = 54 - 32 * ANDROID_SCALE
 SAFE_RADIUS_DP = 33.0
+
+# The Ornery Labs icon spec measures in its 24-unit glyph grid, drawn at 1.9 dp a
+# unit. In the launcher cut the coral keeps half a unit clear of the ink, edge to
+# edge; this is that gap in source units.
+CORAL_GAP = 0.5 * 1.9 / ANDROID_SCALE
+# The launcher's night plate: dark bg-float moved this far toward dark fg.
+NIGHT_PLATE_TOWARD_FG = 0.12
+ICON_COLOURS = ("icon_plate", "icon_ink", "icon_coral")
 
 # Per size: both pens at least one device pixel wide, and at least this many
 # opaque pixels of the tick's own colour (within 10), so the coral is a colour
@@ -179,6 +205,7 @@ class Stroke(NamedTuple):
     colour: str   # '#RRGGBB', upper case
     full: float   # pen width in source units, 48 px and up
     small: float  # pen width in source units, 40 px and down
+    launcher: str  # the path the Android foreground draws: the frame's data-launcher-d, the tick's d
 
     def width(self, cut: str) -> float:
         return self.full if cut == "full" else self.small
@@ -231,13 +258,18 @@ def read_source(root: str = ROOT) -> tuple[str, Stroke, Stroke]:
         raise SystemExit(f"{SOURCE}: expected rect.plate, path.frame and path.tick, in that "
                          f"order and nothing else; found {shapes}")
     plate, frame, tick = list(svg)
+    if not frame.get("data-launcher-d"):
+        raise SystemExit(f"{SOURCE}: path.frame needs data-launcher-d, the frame the Android launcher draws")
+    if tick.get("data-launcher-d") is not None:
+        raise SystemExit(f"{SOURCE}: only path.frame carries data-launcher-d")
     strokes = []
     for el in (frame, tick):
         if (el.get("fill"), el.get("stroke-linecap"), el.get("stroke-linejoin")) != ("none", "round", "round"):
             raise SystemExit(f"{SOURCE}: path.{el.get('class')} must be fill none, round caps, round joins")
         try:
             strokes.append(Stroke(el.get("d"), el.get("stroke").upper(),
-                                  float(el.get("stroke-width")), float(el.get("data-small-width"))))
+                                  float(el.get("stroke-width")), float(el.get("data-small-width")),
+                                  el.get("data-launcher-d") or el.get("d")))
         except (TypeError, ValueError, AttributeError):
             raise SystemExit(f"{SOURCE}: path.{el.get('class')} needs d, stroke, stroke-width "
                              f"and data-small-width") from None
@@ -289,6 +321,155 @@ def flatten(d: str, *, segments: int = 32) -> list[tuple[float, float]]:
     if closed and pts and pts[0] != pts[-1]:
         pts.append(pts[0])
     return pts
+
+
+def cubics(d: str) -> tuple[list[tuple[tuple[float, float], ...]], bool]:
+    """(the cubics of an M-then-C path, whether it ends in Z). The launcher cut
+    opens the frame by splitting its cubics, so only that shape is read."""
+    tokens = re.findall(r"[A-Za-z]|-?\d*\.?\d+(?:[eE][-+]?\d+)?", d)
+    refuse = SystemExit(f"{d!r}: only an M then C path, closed or not, can be opened")
+    if len(tokens) < 3 or tokens[0] != "M" or any(t.isalpha() for t in tokens[1:3]):
+        raise refuse
+    cur = (float(tokens[1]), float(tokens[2]))
+    out, i, cmd, closed = [], 3, None, False
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd == "Z" and i == len(tokens):
+                closed = True
+                continue
+        nums = tokens[i:i + 6]
+        if cmd != "C" or len(nums) < 6 or any(t.isalpha() for t in nums):
+            raise refuse
+        x1, y1, x2, y2, x, y = (float(t) for t in nums)
+        out.append((cur, (x1, y1), (x2, y2), (x, y)))
+        cur = (x, y)
+        i += 6
+    return out, closed
+
+
+def at(c, t: float) -> tuple[float, float]:
+    """The point of cubic c at t."""
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = c
+    u = 1 - t
+    return (u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+            u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3)
+
+
+def split(c, t: float):
+    """Cubic c's two halves at t, by de Casteljau."""
+    def lerp(a, b):
+        return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+    p0, p1, p2, p3 = c
+    a, b, e = lerp(p0, p1), lerp(p1, p2), lerp(p2, p3)
+    f, g = lerp(a, b), lerp(b, e)
+    m = lerp(f, g)
+    return (p0, a, f, m), (m, g, e, p3)
+
+
+def piece(c, a: float, b: float):
+    """The part of cubic c from t=a to t=b, 0 <= a < b <= 1."""
+    if a > 0:
+        c = split(c, a)[1]
+        b = (b - a) / (1 - a)
+    return split(c, b)[0] if b < 1 else c
+
+
+def distance(p: tuple[float, float], line: list[tuple[float, float]]) -> float:
+    """From point p to the nearest point of a polyline."""
+    best = math.inf
+    for (ax, ay), (bx, by) in zip(line, line[1:]):
+        dx, dy = bx - ax, by - ay
+        span = dx * dx + dy * dy
+        t = 0.0 if span == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / span))
+        best = min(best, math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy))
+    return best
+
+
+def clearance(a: str, b: str) -> float:
+    """The least distance between two paths' centrelines, in source units."""
+    pa, pb = flatten(a, segments=128), flatten(b, segments=128)
+    return min(min(distance(p, pb) for p in pa), min(distance(p, pa) for p in pb))
+
+
+def opening(frame: Stroke, tick: Stroke) -> str:
+    """The frame the launcher draws: the source frame with the stretch taken out
+    whose ink would come within CORAL_GAP of the tick's coral, at the full cut's
+    pens. The tick runs out past the frame's corner, so that stretch is the
+    corner; the open frame starts where the stretch ends and runs round to where
+    it began, and keeps its round caps there."""
+    segs, closed = cubics(frame.d)
+    if not closed or math.dist(segs[0][0], segs[-1][3]) > 1e-9:
+        raise SystemExit(f"{SOURCE}: path.frame must end on its start, with Z, to be opened")
+    line = flatten(tick.d, segments=128)
+    reach = (frame.full + tick.full) / 2 + CORAL_GAP
+    n, steps = len(segs), 200
+
+    def near(u: float) -> bool:   # u runs round the frame: cubic int(u) at t = u - int(u)
+        u %= n
+        i = int(u)
+        return distance(at(segs[i], u - i), line) < reach
+
+    def boundary(far: float, inside: float) -> float:   # the far side, so the cut ends clear
+        for _ in range(50):
+            mid = (far + inside) / 2
+            far, inside = (far, mid) if near(mid) else (mid, inside)
+        return far % n
+
+    samples = [near(k / steps) for k in range(n * steps)]
+    if not any(samples):
+        return frame.d
+    starts = [k for k in range(len(samples)) if samples[k] and not samples[k - 1]]
+    if len(starts) != 1:
+        raise SystemExit(f"{SOURCE}: the tick comes near the frame in {len(starts) or 'every'} place(s); "
+                         f"where to open the frame then is a design decision")
+    first = last = starts[0]
+    while samples[(last + 1) % len(samples)]:
+        last += 1
+    enter = boundary((first - 1) / steps, first / steps)
+    leave = boundary((last + 1) / steps, last / steps)
+    i0, t0 = int(leave), leave - int(leave)
+    i1, t1 = int(enter), enter - int(enter)
+    if i0 == i1 and t0 < t1:
+        kept = [piece(segs[i0], t0, t1)]
+    else:
+        kept = [piece(segs[i0], t0, 1.0)] if t0 < 1 else []
+        i = (i0 + 1) % n
+        while i != i1:
+            kept.append(segs[i])
+            i = (i + 1) % n
+        if t1 > 0:
+            kept.append(piece(segs[i1], 0.0, t1))
+
+    def xy(p):
+        return f"{p[0]:.2f} {p[1]:.2f}"
+    return f"M{xy(kept[0][0])}" + "".join(f"C{xy(c[1])} {xy(c[2])} {xy(c[3])}" for c in kept)
+
+
+def check_launcher_cut(frame: Stroke, tick: Stroke) -> None:
+    """Refuse a source whose data-launcher-d is not the frame opened where the
+    tick passes, so an edit to either path cannot leave Android on the old one."""
+    want = opening(frame, tick)
+    if frame.launcher != want:
+        raise SystemExit(f"{SOURCE}: path.frame's data-launcher-d must be the frame opened where "
+                         f"the tick passes, which is now\n  {want}")
+
+
+def mix(a: str, b: str, k: float) -> str:
+    """Colour a moved k of the way toward b, per sRGB channel, rounded half up."""
+    return "#" + "".join(f"{int(x + (y - x) * k + 0.5):02X}" for x, y in zip(rgb(a), rgb(b)))
+
+
+def launcher_colours(tokens) -> tuple[dict[str, str], dict[str, str]]:
+    """The Android launcher's (light, night) icon_plate, icon_ink and icon_coral,
+    to the Ornery Labs icon spec."""
+    light = {"icon_plate": colour(tokens, (LIGHT, "--bg-elev")), "icon_ink": colour(tokens, (LIGHT, "--fg")),
+             "icon_coral": colour(tokens, (LIGHT, "--accent"))}
+    night = {"icon_plate": mix(colour(tokens, (DARK, "--bg-float")), colour(tokens, (DARK, "--fg")),
+                               NIGHT_PLATE_TOWARD_FG),
+             "icon_ink": colour(tokens, (DARK, "--fg")), "icon_coral": colour(tokens, (DARK, "--accent"))}
+    return light, night
 
 
 def pen(draw: ImageDraw.ImageDraw, d: str, width: float, colour: tuple[int, int, int], k: float) -> None:
@@ -412,13 +593,19 @@ def linux_svg(frame: Stroke, tick: Stroke, plate, ink: str, coral: str) -> str:
 
 
 def drawable(frame: Stroke, tick: Stroke, ink: str, coral: str, *, monochrome: bool) -> str:
-    """An adaptive-icon layer: the full cut in the 108dp canvas."""
-    note = ("\n     This is the monochrome layer for themed icons; the launcher reads only\n"
-            "     its alpha.") if monochrome else ""
+    """An adaptive-icon layer: the full cut in the 108dp canvas. The foreground
+    draws the launcher cut's open frame; the monochrome layer keeps the closed one."""
+    if monochrome:
+        note = ("\n     This is the monochrome layer for themed icons; the launcher reads only\n"
+                "     its alpha.")
+    else:
+        note = ("\n     The frame is the source's data-launcher-d, open where the tick passes so\n"
+                "     the coral keeps clear of the ink. The colours are @color resources, so\n"
+                "     values-night/ redraws the icon in dark mode.")
 
-    def path(s: Stroke, c: str) -> str:
+    def path(d: str, s: Stroke, c: str) -> str:
         return (f'        <path\n'
-                f'            android:pathData="{s.d}"\n'
+                f'            android:pathData="{d}"\n'
                 f'            android:strokeColor="{c}"\n'
                 f'            android:strokeWidth="{s.full:g}"\n'
                 f'            android:strokeLineCap="round"\n'
@@ -438,18 +625,31 @@ def drawable(frame: Stroke, tick: Stroke, ink: str, coral: str, *, monochrome: b
             f'        android:scaleY="{ANDROID_SCALE:g}"\n'
             f'        android:translateX="{ANDROID_SHIFT:g}"\n'
             f'        android:translateY="{ANDROID_SHIFT:g}">\n'
-            + path(frame, ink) + path(tick, coral) +
+            + path(frame.d if monochrome else frame.launcher, frame, ink) + path(tick.d, tick, coral) +
             '    </group>\n'
             '</vector>\n')
 
 
-def recolour_plate(root: str, plate: str) -> str:
-    """colors.xml with icon_plate set to `plate` and nothing else touched."""
+def recolour(root: str, colours: dict[str, str]) -> str:
+    """values/colors.xml with the three icon_* values set and nothing else touched."""
     xml = open(os.path.join(root, COLORS), encoding="utf-8").read()
-    out, n = re.subn(r'(<color name="icon_plate">)#[0-9A-Fa-f]{6}(</color>)', rf"\g<1>{plate}\g<2>", xml)
-    if n != 1:
-        raise SystemExit(f"{COLORS}: expected one icon_plate colour, found {n}")
-    return out
+    for name in ICON_COLOURS:
+        xml, n = re.subn(rf'(<color name="{name}">)#[0-9A-Fa-f]{{6}}(</color>)', rf"\g<1>{colours[name]}\g<2>", xml)
+        if n != 1:
+            raise SystemExit(f"{COLORS}: expected one {name} colour, found {n}")
+    return xml
+
+
+def night_colours(colours: dict[str, str]) -> str:
+    """values-night/colors.xml, which this script writes whole."""
+    rows = "".join(f'    <color name="{name}">{colours[name]}</color>\n' for name in ICON_COLOURS)
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<!-- Generated by backend/dev/build_app_icon.py from the Field notes tokens in\n'
+            '     frontend/src/styles/ds/themes.css. Run it; do not edit this file.\n'
+            '     The launcher icon in dark mode, to the Ornery Labs icon spec: dark fg ink\n'
+            f'     and dark accent coral on dark bg-float moved {NIGHT_PLATE_TOWARD_FG:.0%} toward dark fg.\n'
+            '     Every other colour resolves from values/colors.xml. -->\n'
+            '<resources>\n' + rows + '</resources>\n')
 
 
 def build(root: str = ROOT) -> tuple[dict[str, bytes], list[str], int]:
@@ -457,6 +657,7 @@ def build(root: str = ROOT) -> tuple[dict[str, bytes], list[str], int]:
     tokens = read_tokens(root)
     plate_hex, frame, tick = read_source(root)
     check_source_colours(tokens, plate_hex, frame, tick)
+    check_launcher_cut(frame, tick)
 
     out: dict[str, bytes] = {}
     lines: list[str] = []
@@ -512,9 +713,12 @@ def build(root: str = ROOT) -> tuple[dict[str, bytes], list[str], int]:
     touch.resize((180, 180), Image.BOX).convert("RGB").save(buf, format="PNG", optimize=True)
     out[TOUCH] = buf.getvalue()
     out[FAVICON] = favicon(frame, tick, tuple(paper), tuple(night)).encode("utf-8")
-    out[f"{DRAWABLE}/ic_launcher_foreground.xml"] = drawable(frame, tick, paper[1], paper[2], monochrome=False).encode("utf-8")
+    light, dark = launcher_colours(tokens)
+    out[f"{DRAWABLE}/ic_launcher_foreground.xml"] = drawable(frame, tick, "@color/icon_ink", "@color/icon_coral",
+                                                             monochrome=False).encode("utf-8")
     out[f"{DRAWABLE}/ic_launcher_monochrome.xml"] = drawable(frame, tick, "#FF000000", "#FF000000", monochrome=True).encode("utf-8")
-    out[COLORS] = recolour_plate(root, paper[0]).encode("utf-8")
+    out[COLORS] = recolour(root, light).encode("utf-8")
+    out[COLORS_NIGHT] = night_colours(dark).encode("utf-8")
     lines.append("floors: " + "  ".join(f"{k} >= {v:g}" for k, v in FLOORS.items()))
     return out, lines, bad
 
