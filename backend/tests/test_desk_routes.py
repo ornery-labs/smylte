@@ -95,6 +95,31 @@ def test_face_desk_reads_no_more_than_the_stored_view(api):
         assert r.status_code == 422 and r.headers["x-display-error"] == "views-off"
 
 
+@pytest.mark.parametrize("rotation", [0, 180])
+@pytest.mark.parametrize("mode", ["habits", "now", "calendar"])
+def test_a_switchable_displays_stored_view_is_its_view_fetch(api, mode, rotation):
+    # The panel's stored-view fetch and its view fetch of that view draw the
+    # same desk face, so it repaints nothing when Desk key comes on.
+    token = _switchable(api, mode=mode, rotation=rotation)
+    stored = _bin(api, token, DESK)
+    view = _bin(api, token, DESK + f"&mode={mode}&tabs=1")
+    assert stored.status_code == view.status_code == 200
+    assert stored.content == view.content
+    assert stored.headers["etag"] == view.headers["etag"]
+
+
+def test_a_display_without_desk_key_names_only_its_view_in_the_strip(api):
+    svc = api.app.state.service
+    off = _display(api, mode="now")
+    on = _display(api, mode="now", switchable=True)
+    a, b = _bin(api, off, DESK), _bin(api, on, DESK)
+    assert a.status_code == b.status_code == 200
+    assert a.content == _expected(svc, svc.display_frame(off, desk=True))
+    # The page is the same; only the strip's two other labels are gone.
+    assert a.content[:436 * 100] == b.content[:436 * 100]
+    assert a.content[436 * 100:] != b.content[436 * 100:]
+
+
 @pytest.mark.parametrize("rotation,rows", [(0, "436-480"), (180, "0-44")])
 def test_desk_tabs_report_the_desk_strip(api, rotation, rows):
     token = _switchable(api, rotation=rotation)

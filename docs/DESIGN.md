@@ -357,9 +357,10 @@ combined with `mode` or `tabs`.
 `face=desk`, on `.bin`, `.png` and `.bmp`, draws the Rev E desk unit's Field
 notes face instead of the wall face: the same view from the same reads, so it
 needs no setting, drawn for 800×480 at rotation 0 or 180 only, with its own
-44-row strip and, on Today, the day's drawing. Any other size or rotation is a
-422 with `X-Display-Error: desk-face`. It cannot be combined with `palette` or
-`screen`. Its bytes change with the data and the day, never with the clock.
+44-row strip, which on a display without Desk key names only the view drawn,
+and, on Today, the day's drawing. Any other size or rotation is a 422 with
+`X-Display-Error: desk-face`. It cannot be combined with `palette` or `screen`.
+Its bytes change with the data and the day, never with the clock.
 
 Six headers describe the answer: `X-Display-Mode` (the view drawn, on every
 `.bin` view response), `X-Display-Screen` (on screens), `X-Display-Tab-Strip`
@@ -1179,14 +1180,16 @@ mid-refresh.
 on the same box would render the wrong day before NTP answers. So the first fetch
 waits for the clock to sync, or for 300 s of uptime if the box is offline.
 
-**The desk face on view fetches only.** Every view fetch asks for `face=desk`;
-the fetch of a display's stored view (Desk key off) and the screens never do,
-because the desk face always draws its three tabs, which would promise views on
-a display whose key cannot switch them. A 422 that is not `views-off` (the
-server draws the desk face only at rotation 0 and 180) turns it off at once,
-with no backoff: the same view comes again without it, the Status line says why,
-and the panel asks for it again at its next routine fetch once 15 min have
-passed. A smylted that predates `face` ignores it and answers with its own face.
+**The desk face on every view fetch.** Every fetch of a view asks for
+`face=desk`, the fetch of a display's stored view (Desk key off) included; only
+the screens never do. On a display without Desk key the desk face's strip names
+only the view drawn, so it promises no views the key cannot switch to. A 422
+that is not `views-off` (the server draws the desk face only at rotation 0 and
+180) turns it off at once, with no backoff: the same view comes again without
+it, the Status line says why, and the panel asks for it again at its first
+routine fetch once 15 min have passed since that 422. Only a refusal restarts
+those 15 min, so the views recheck cannot use them up. A smylted that predates
+`face` ignores it and answers with its own face.
 
 **The strip's partial refresh sends the strip alone.** With rows,
 `display_partial(old, new, rows=…)` sets the panel's window to the strip and

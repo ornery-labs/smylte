@@ -31,11 +31,12 @@ Three things decide most of what is below.
     every swipe a flat level-1 band.
   * **The strip is pure ink and paper, and only the strip moves between
     views.** It is rows 436–479 (44px, the desk face only: the legacy faces keep
-    their 40), a 1px rule, three labels, and the TabInk underline under the
-    active one. The panel moves that underline with a partial refresh of those
-    rows alone before the page redraws, so the strip never carries a tone, and
-    the strips of two views differ only in the two labels' weights and where
-    the underline is.
+    their 40), a 1px rule, three labels (only the active one on a display
+    without Desk key), and the TabInk underline under the active one. The
+    panel moves that underline with a partial refresh of those rows alone
+    before the page redraws, so the strip never carries a tone, and the strips
+    of two views differ only in the two labels' weights and where the
+    underline is.
 
 The drawing arrives already rasterised (`drawing.paper.paper_image`, through
 `one_bit` for the one-bit panel), 224 × 280: this module never imports the
@@ -846,11 +847,17 @@ def _offset(bbox: tuple[int, int, int, int], x: float, y: float
 
 def _strip(page: _Page, frame: dict[str, Any]) -> None:
     """The tab strip: a 1px rule on row 436, the three view names, and the
-    TabInk underline under the active one. Ink and paper only."""
+    TabInk underline under the active one. On a display without Desk key
+    (`display.switchable` false) only the active view's name and its underline
+    are drawn, in its usual third, so the strip promises no views the key
+    cannot switch to. Ink and paper only."""
     page.draw.line([(0, STRIP_TOP), (WIDTH - 1, STRIP_TOP)], fill=INK, width=1)
     mode = frame["display"]["mode"]
     active = (frame_mod.TAB_MODES.index(mode) if mode in frame_mod.TAB_MODES else 2)
+    alone = not frame["display"].get("switchable", True)
     for i, label in enumerate(frame_mod.tab_labels(frame["language"])):
+        if alone and i != active:
+            continue
         x0, x1 = WIDTH * i // 3, WIDTH * (i + 1) // 3
         role = "tab_active" if i == active else "tab"
         shown = _fit(role, label, (x1 - x0) - 2 * MARGIN_X)

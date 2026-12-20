@@ -740,9 +740,12 @@ def build_frame(
     every cache, every screenshot of a debugging session and every firmware log
     that prints its own response.
 
-    `desk` adds what only the Rev E desk face draws (see `build_habits`, and
-    `weekday` and `date` on the habits block, from `desk_date`). Off, the frame
-    is byte-for-byte the one every client already reads.
+    `desk` adds what only the Rev E desk face draws (see `build_habits`,
+    `weekday` and `date` on the habits block, from `desk_date`, and `switchable`
+    on `display`, which decides whether the desk strip names all three views or
+    only the one drawn). A display dict without `switchable`, the demo's or a
+    preview's, counts as switchable. Off, the frame is byte-for-byte the one
+    every client already reads.
     """
     language = language if language in _TEXT else "en"
     frame: dict[str, Any] = {
@@ -759,6 +762,8 @@ def build_frame(
         "time_format": time_format,
         "sources": assign_sources(sources or []),
     }
+    if desk:
+        frame["display"]["switchable"] = bool(display.get("switchable", True))
     mode = display["mode"]
     if mode == "habits":
         frame["habits"] = build_habits(

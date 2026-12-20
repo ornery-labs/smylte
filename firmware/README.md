@@ -151,10 +151,10 @@ Pi's power-button pads, chooses the view and shuts the box down.
 
 It fetches the frame over loopback,
 `http://127.0.0.1:8080/api/public/display/<token>.bin?invert=1&w=800&h=480`,
-with `&mode=…&tabs=1&face=desk` for a view of the desk key and `&screen=…` for
-the shutdown and update screens. The fetch of a display's stored view (Desk key
-off) and the screens carry no `face`. It needs no wifi and no TLS: the request
-never leaves the box.
+with `&mode=…&tabs=1&face=desk` for a view of the desk key, `&face=desk` alone
+for the view stored for the display (Desk key off, or `SMYLTE_PANEL_KEY=off`),
+and `&screen=…` for the shutdown and update screens, which carry no `face`. It
+needs no wifi and no TLS: the request never leaves the box.
 
 **Status:** tested in CI against the server and Waveshare's driver, **not yet
 run on hardware**.
@@ -428,12 +428,12 @@ it installs or removes the logind drop-in. After changing any other setting,
   its ETag and paints that in full. The 180 s floor still holds, and the next
   poll comes no later than 30 s after midnight (`X-Display-Day-Ends-In`). The
   journal says `the server's day is …: the next refresh is full`.
-- The desk face: every view fetch asks for `face=desk`. On a 422 that is not
-  `views-off` (the server cannot draw the desk face at rotation 90 or 270) the
-  panel shows the server's own face for the view at once, the Status line ends
-  `· desk face off: …`, and it asks again at its next routine fetch once 15 min
-  have passed. An older smylted that does not know `face` answers with its own
-  face and no 422.
+- The desk face: every fetch of a view asks for `face=desk`, the stored view's
+  included. On a 422 that is not `views-off` (the server cannot draw the desk
+  face at rotation 90 or 270) the panel shows the server's own face for the view
+  at once, the Status line ends `· desk face off: …`, and it asks again at its
+  first routine fetch once 15 min have passed since that 422. An older smylted
+  that does not know `face` answers with its own face and no 422.
 - The batch guard: a partial refresh that takes longer than 1.0 s
   (`QUICK_PARTIAL_MAX_S`), or a fast refresh longer than 3.0 s
   (`QUICK_FAST_MAX_S`), looks like a panel from before the 2023 batch. The
@@ -442,12 +442,16 @@ it installs or removes the logind drop-in. After changing any other setting,
   `sudo ~/smylte/deploy/panel-setup.sh --reset-refresh`.
 - The "Off" screen persists with no power.
 - Without Desk key on the display, or with an old smylted, the panel works as a
-  plain display of the view stored for it, and the Status line says why. Taps do
-  nothing then; a hold still asks "Shut down?" once the screen is cached. It
-  asks the server for the views again at its next routine fetch once 15 min have
-  passed since the last check: every 15 min with a refresh interval of 15 min or
-  less, and at each refresh with a longer one (hourly with "Every hour").
-  `sudo systemctl restart smylte-panel` asks at once.
+  plain display of the view stored for it, and the Status line says why. With a
+  current smylted, at rotation 0 or 180, it still draws the desk face, whose
+  strip then names only that view. Taps do nothing then; a hold still asks
+  "Shut down?" once the screen is cached. It asks the server for the views
+  again at its next routine fetch once 15 min have passed since the last check:
+  every 15 min with a refresh interval of 15 min or less, and at each refresh
+  with a longer one (hourly with "Every hour").
+  `sudo systemctl restart smylte-panel` asks at once. Once Desk key is on again,
+  the strip names all three views from the next refresh, but taps work only
+  once the panel has asked.
 - A refresh it cannot first record in its state file is never started. It
   retries every minute, and the Status line says so.
 - It waits for the clock to sync after boot (at most 300 s of uptime), because

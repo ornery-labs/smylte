@@ -1816,11 +1816,13 @@ DESK_STRIP = (436, 480)
 DESK_STRIP_BYTES = (DESK_STRIP[1] - DESK_STRIP[0]) * P.STRIDE
 
 
-def desk_frame(view: str, ver: int = 1) -> bytes:
+def desk_frame(view: str, ver: int = 1, *, alone: bool = False) -> bytes:
     """The desk face's view: a page and a 44-row strip, told apart from the
-    legacy layout by the strip's byte (0xB0 + the view)."""
+    legacy layout by the strip's byte (0xB0 + the view). `alone`: the strip of
+    a display without Desk key, which names that view alone (0xC0 + the view),
+    so the page is the same and the strip is not."""
     return (bytes([0x10 * (P.VIEWS.index(view) + 1) + ver]) * (P.BUF_BYTES - DESK_STRIP_BYTES)
-            + bytes([0xB0 + P.VIEWS.index(view)]) * DESK_STRIP_BYTES)
+            + bytes([(0xC0 if alone else 0xB0) + P.VIEWS.index(view)]) * DESK_STRIP_BYTES)
 
 
 def legacy_frame(ver: int = 1) -> bytes:
@@ -1849,8 +1851,9 @@ class Server:
     the screens; and the stored view for a legacy request."""
 
     def __init__(self, *, switchable=True, old=False, render_s=0.4, refresh_s=3600,
-                 rotation=0, refuse_screens=(), desk=False, refuse_face=False, day=None):
-        self.switchable, self.old = switchable, old
+                 rotation=0, refuse_screens=(), desk=False, refuse_face=False, day=None,
+                 stored="habits"):
+        self.switchable, self.old, self.stored = switchable, old, stored
         # desk: face=desk is drawn with DESK_STRIP; refuse_face: it is a 422;
         # day(t) -> (X-Display-Day, X-Display-Day-Ends-In) or None.
         self.desk, self.refuse_face, self.day = desk, refuse_face, day
@@ -1880,7 +1883,8 @@ class Server:
                 return P.Refused("mode", 200)
             if not self.switchable:
                 return P.Refused("HTTP 422", 422, code="views-off")
-            if face is not None and self.refuse_face:
+            if face is not None and (self.refuse_face
+                                     or (self.desk and self.rotation not in (0, 180))):
                 return P.Refused("HTTP 422", 422, code="desk-face")
             if tabs and self.rotation in (0, 180) and face == "desk" and self.desk:
                 body, strip = desk_frame(mode, self.version(mode, t)), DESK_STRIP
@@ -1888,6 +1892,13 @@ class Server:
                 body, strip = view_frame(mode, self.version(mode, t)), STRIP
             else:
                 body = page_of(mode, self.version(mode, t))[:1] * P.BUF_BYTES
+        elif face == "desk" and self.desk and not self.old:
+            # The stored view in the desk face: its view fetch's bytes on a
+            # switchable display; without Desk key, its strip names it alone.
+            if self.refuse_face or self.rotation not in (0, 180):
+                return P.Refused("HTTP 422", 422, code="desk-face")
+            body = desk_frame(self.stored, self.version(self.stored, t),
+                              alone=not self.switchable)
         else:
             body = legacy_frame(self.version(None, t))
         if sent == tag(body):
@@ -3779,11 +3790,89 @@ def test_every_view_fetch_asks_for_the_desk_face_and_no_screen_fetch_does(tmp_pa
     assert {f.face for f in views} == {"desk"} and {f.face for f in screens} == {None}
 
 
-def test_a_legacy_fetch_never_asks_for_the_face(tmp_path):
-    h = desk(tmp_path, until=300, server=Server(switchable=False))
+def _legacy(h):
+    """The requests for the stored view."""
+    return [f for f in h.requests if f.mode is None and f.screen is None]
+
+
+def test_a_legacy_fetch_asks_for_the_desk_face_and_paints_it(tmp_path):
+    h = desk(tmp_path, until=300, server=Server(switchable=False, desk=True))
     assert h.run() == 0
-    legacy = [f for f in h.requests if f.mode is None and f.screen is None]
-    assert legacy and {f.face for f in legacy} == {None}
+    legacy = _legacy(h)
+    assert legacy and {f.face for f in legacy} == {"desk"}
+    assert h.panel.glass == desk_frame("habits", alone=True)
+    assert h.runner.views is False and h.runner.face_on is True
+    checks(h)
+
+
+def test_key_off_asks_for_the_desk_face_too(tmp_path):
+    h = desk(tmp_path, key="off", until=300, server=Server(switchable=True, desk=True, stored="now"))
+    assert h.run() == 0
+    assert [f.mode for f in h.requests] == [None]
+    assert h.requests[0].face == "desk"
+    assert h.panel.glass == desk_frame("now")
+    checks(h)
+
+
+def test_a_refused_legacy_face_falls_back_at_once(tmp_path, caplog):
+    srv = Server(switchable=False, desk=True, rotation=90, refresh_s=300)
+    with caplog.at_level(logging.INFO):
+        h = desk(tmp_path, until=200 + P.FACE_RECHECK_S + 700, server=srv)
+        assert h.run() == 0
+    legacy = _legacy(h)
+    assert legacy[0].face == "desk" and legacy[1].face is None
+    assert legacy[1].t - legacy[0].t < 1.0
+    assert h.painted[0].frame == legacy_frame()
+    rechecks = [f for f in legacy[2:] if f.face == "desk"]
+    assert rechecks and rechecks[0].t >= legacy[0].t + P.FACE_RECHECK_S
+    assert any("desk face off: " + P.FACE_OFF_REASON in s for s in h.statuses())
+    assert any(r.getMessage() == "asking the server for the desk face again"
+               for r in caplog.records)
+    checks(h)
+
+
+@pytest.mark.parametrize("refresh_s", [300, 3600])
+def test_the_legacy_face_comes_back_after_the_turn_is_fixed(tmp_path, refresh_s):
+    t_ok = 200 + P.FACE_RECHECK_S
+
+    class S2(Server):
+        def __call__(self, n, sent, clock, mode, tabs, screen, face=None):
+            self.rotation = 90 if clock.t < t_ok else 0
+            return super().__call__(n, sent, clock, mode, tabs, screen, face=face)
+
+    h = desk(tmp_path, until=t_ok + 2 * refresh_s + 2 * P.FACE_RECHECK_S,
+             server=S2(switchable=False, desk=True, refresh_s=refresh_s))
+    assert h.run() == 0
+    assert h.runner.face_on is True
+    assert h.panel.glass == desk_frame("habits", alone=True)
+    checks(h)
+
+
+def test_turning_desk_key_on_later_brings_the_views_back_in_the_desk_face(tmp_path):
+    t_on = 300
+    t_tap = 200 + P.VIEWS_RECHECK_S + 400
+
+    class S3(Server):
+        def __call__(self, n, sent, clock, mode, tabs, screen, face=None):
+            self.switchable = clock.t >= t_on
+            return super().__call__(n, sent, clock, mode, tabs, screen, face=face)
+
+    h = desk(tmp_path, keys=tap(t_tap), until=t_tap + 60,
+             server=S3(switchable=False, desk=True, refresh_s=300))
+    assert h.run() == 0
+    assert h.runner.views is True
+    assert h.runner.face_on is True
+    with_mode = [f for f in h.requests if f.mode is not None]
+    assert any(f.t > t_on for f in with_mode)
+    assert {f.face for f in with_mode} == {"desk"}
+    # With Desk key on, the stored view's strip names all three views, so the
+    # glass is repainted; the views recheck then finds the same picture, and
+    # the tap still draws its strip first.
+    assert h.painted[0].frame == desk_frame("habits", alone=True)
+    assert any(p.purpose == "routine" and p.frame == desk_frame("habits")
+               and t_on < p.t0 < t_tap for p in h.painted)
+    assert key_paints(h, after=t_tap) == [("strip", "partial"), ("page", "fast")]
+    checks(h)
 
 
 def test_the_desk_faces_44_row_strip_is_the_window(tmp_path):
@@ -3910,6 +3999,19 @@ def test_midnight_on_a_legacy_display_repaints_in_full(tmp_path):
     legacy = [f for f in h.requests if f.mode is None and f.screen is None and f.t >= 5000]
     assert legacy[0].etag is not None and legacy[1].etag is None   # the 304, then the forced fetch
     assert P.load_state(tmp_path).full_day == "2026-11-29"
+    checks(h)
+
+
+def test_midnight_on_a_legacy_desk_face_repaints_in_full(tmp_path):
+    srv = Server(switchable=False, desk=True, refresh_s=3600, day=_days(5000.0, 5000.0))
+    h = desk(tmp_path, until=5200, server=srv)
+    assert h.run() == 0
+    routine = [p for p in h.painted if p.purpose == "routine"]
+    assert [p.kind for p in routine] == ["full", "full"]
+    legacy = [f for f in h.requests if f.mode is None and f.screen is None and f.t >= 5000]
+    assert {f.face for f in legacy} == {"desk"}
+    assert legacy[0].etag is not None and legacy[1].etag is None
+    assert h.panel.glass == desk_frame("habits", alone=True)
     checks(h)
 
 

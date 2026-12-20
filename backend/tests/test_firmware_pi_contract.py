@@ -604,3 +604,40 @@ def test_a_desk_view_fetch_of_a_turned_display_is_refused_and_not_as_views_off(l
     assert isinstance(result, P.Refused), result
     assert result.status == 422 and result.code == "desk-face"
     assert result.code != "views-off"
+
+
+def test_a_stored_view_fetch_in_the_desk_face_passes_the_panels_checks(live):
+    c, _ = live
+    token = new_display(c)
+    result, r = _live_fetch(c, token, face=P.FACE)
+    assert r.status_code == 200
+    assert P.check_headers(200, r.headers.multi_items(), length=len(r.content)) is None
+    assert isinstance(result, P.Frame), result
+    assert result.strip is None and result.body == r.content
+    plain, _ = _live_fetch(c, token)
+    assert isinstance(plain, P.Frame), plain
+    assert plain.body != result.body
+
+
+def test_a_stored_view_fetch_of_a_turned_display_is_refused_as_desk_face(live):
+    c, _ = live
+    token = c.post("/api/displays", json={"name": "Hall", "palette": "eink", "panel_width": 800,
+                                          "panel_height": 480, "rotation": 90}).json()["token"]
+    result, r = _live_fetch(c, token, face=P.FACE)
+    assert r.status_code == 422
+    assert isinstance(result, P.Refused), result
+    assert (result.status, result.code) == (422, "desk-face")
+    plain, _ = _live_fetch(c, token)
+    assert isinstance(plain, P.Frame), plain
+
+
+def test_a_stored_view_fetch_in_the_desk_face_with_its_own_etag_is_not_modified(live):
+    c, _ = live
+    token = new_display(c)
+    first, _ = _live_fetch(c, token, face=P.FACE)
+    assert isinstance(first, P.Frame), first
+    again, r = _live_fetch(c, token, etag=first.etag, face=P.FACE)
+    assert r.status_code == 304
+    assert isinstance(again, P.NotModified), again
+    assert again.day == first.day and P.DAY_RE.fullmatch(again.day)
+    assert again.day_ends_s is not None

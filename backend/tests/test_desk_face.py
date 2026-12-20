@@ -6,7 +6,9 @@ What is pinned:
     the four levels in 4-grey;
   * the strip is rows 436–479 on the desk face alone (the legacy faces keep their
     40px, held by test_displays.py), pure ink and paper in either palette, and
-    the strips of two views differ only in the two labels and the underline;
+    the strips of two views differ only in the two labels and the underline, and
+    on a display without Desk key the strip draws only the active view's label
+    and underline;
   * nothing is set under 18px, every locale's longest date fits its column at
     52px or more, the calendar's clocks are the compact ones, and Today's list
     holds the demo day's eight lines with no "+N";
@@ -16,6 +18,7 @@ What is pinned:
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import itertools
@@ -160,6 +163,31 @@ def test_the_underline_is_in_rows_468_to_474_under_the_active_label_alone():
                 assert under == set(range(468, 475)), (mode, i)
             else:
                 assert not under, (mode, i)
+
+
+@pytest.mark.parametrize("palette", ["mono", "grey4"])
+def test_a_display_without_desk_key_draws_only_the_active_label(palette):
+    for mode in MODES:
+        frame = demo.frame(mode)
+        alone = copy.deepcopy(frame)
+        alone["display"]["switchable"] = False
+        drawing = _drawing(frame, palette) if mode == "habits" else None
+        both = _image(frame, palette=palette, drawing=drawing)
+        one = _image(alone, palette=palette, drawing=drawing)
+        assert (one.convert("L").crop((0, 0, 800, 436)).tobytes()
+                == both.convert("L").crop((0, 0, 800, 436)).tobytes()), mode
+        strip_both, strip_one = _strip(both), _strip(one)
+        paper = max(_values(strip_both))
+        for i in range(3):
+            x0, x1 = _cell(i)
+            cell_both = strip_both.crop((x0, 0, x1, 44))
+            cell_one = strip_one.crop((x0, 0, x1, 44))
+            if i == F.TAB_MODES.index(mode):
+                assert cell_one.tobytes() == cell_both.tobytes(), (mode, i)
+            else:
+                assert (cell_one.crop((0, 0, x1 - x0, 1)).tobytes()
+                        == cell_both.crop((0, 0, x1 - x0, 1)).tobytes()), (mode, i)
+                assert _values(cell_one.crop((0, 1, x1 - x0, 44))) == {paper}, (mode, i)
 
 
 def test_at_180_the_strip_is_the_first_44_rows_of_the_buffer():
@@ -686,6 +714,10 @@ def test_the_desk_keys_are_opt_in():
         language="en")["current"]
     assert (deskf["habits"]["weekday"], deskf["habits"]["date"]) == ("Wednesday", "Nov 25")
     assert F.desk_date("2026-11-25", "de") == ("Mittwoch", "25. Nov.")
+    assert "switchable" not in plain["display"]
+    assert deskf["display"]["switchable"] is True
+    off = F.build_frame(display={**display, "switchable": False}, desk=True, **kwargs)
+    assert off["display"]["switchable"] is False
 
 
 # Decision 16: with `desk=False` a token frame is the body and ETag it was. Taken

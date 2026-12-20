@@ -99,6 +99,16 @@ these places, each the owner's choice at stop (b) of the desk unit's Rev E:
   settings, as the app's lists do; one that is shown keeps its tick and strike
   at full ink, since one bit cannot mute it as the app's grey does.
 
+## The desk face without Desk key: the owner's choice on 20 Dec
+
+A desk unit whose display has Desk key off, or whose key the service never opens
+(`SMYLTE_PANEL_KEY=off`), draws the desk face too, on the view stored for the
+display. Before this, such a unit drew the wall face. On a display with Desk key
+off, the strip names that view alone, underlined in its usual third, so it
+promises no views the key cannot switch to. The server decides this from the
+display's setting alone, so a unit with `SMYLTE_PANEL_KEY=off` whose display has
+Desk key on still shows all three names.
+
 ## The app icon: a deviation the owner chose
 
 The design system draws an app's favicon as its wordmark's letter ("Wordmark,

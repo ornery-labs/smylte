@@ -3264,9 +3264,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same reads, so it needs no setting of its own, at 800×480 and rotation
         0 or 180 only. Any other size or turn is a 422 with
         `X-Display-Error: desk-face`, so a panel can ask again without it. It
-        draws its own strip whatever `tabs` says; with `tabs=1` the strip
-        header gives its rows, `436-480` at rotation 0. It cannot be combined
-        with `palette` or `screen` (422).
+        draws its own strip whatever `tabs` says, naming only the view drawn
+        on a display without Desk key; with `tabs=1` the strip header gives
+        its rows, `436-480` at rotation 0. It cannot be combined with
+        `palette` or `screen` (422).
 
         Every view answer here, 200 and 304, the legacy face's included, says
         which day its bytes were drawn for and how long that day has left:

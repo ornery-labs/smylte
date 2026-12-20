@@ -126,8 +126,8 @@ Run them in this order. Each test says what to do, what passes and what to recor
 
 ### 20 · Strip orientation
 
-- **Do:** Show Today on the glass and tap through all three views. Then, if you like, set the display's rotation to 90 in Settings → Displays, watch the next refresh, and set it back.
-- **Pass:** Each view is the desk face, with the strip and its underline along the chin and the page upright. If the strip lands at the top, the panel's row 0 is at the tail's edge: set the rotation to 180 and look again. At 90 the Status line says `desk face off` and the glass shows the server's wall face.
+- **Do:** Show Today on the glass and tap through all three views. Then turn Desk key off for the display, watch the next refresh, and turn it on again. Then, if you like, set the display's rotation to 90 in Settings → Displays, watch the next refresh, and set it back.
+- **Pass:** Each view is the desk face, with the strip and its underline along the chin and the page upright. If the strip lands at the top, the panel's row 0 is at the tail's edge: set the rotation to 180 and look again. With Desk key off the glass keeps the desk face, its strip naming only the display's stored view. With it on again, the three names come back at the next refresh, and taps work again at the first refresh once 15 min have passed since the panel last asked, or at once after `sudo systemctl restart smylte-panel`. At 90 the Status line says `desk face off` and the glass shows the server's wall face.
 - **Record:** The rotation, 0 or 180, that puts the strip at the chin.
 
 ### 21 · Midnight full refresh

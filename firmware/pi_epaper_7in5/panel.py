@@ -128,8 +128,9 @@ REQUIRED_HEADERS = (
     "x-display-refresh-seconds",
 )
 USER_AGENT = "smylte-panel/1"
-# The face every view fetch asks for: the Rev E desk face (Field notes, a 44 px
-# strip). Never on a screen fetch, nor on the legacy fetch of the stored view.
+# The face every fetch of a view asks for, the display's stored view (Desk key
+# off) included: the Rev E desk face (Field notes, a 44 px strip). Never on a
+# screen fetch.
 FACE = "desk"
 # The desk key's views, in the order a tap cycles them: Today, Now, Calendar.
 # These are the server's `mode` values (`?mode=`, X-Display-Mode).
@@ -2087,16 +2088,35 @@ class _Runner:
             self.strip_cache = {}       # the strip changed (language? face?): all of it
         self.strip_cache[view] = (frame.strip, rows)
 
+    def _face_result(self, result, face: str | None) -> bool:
+        """Book what a fetch that asked for `face` says about the desk face. True
+        if the server refused it, so the same fetch without it follows at once."""
+        if face is None:
+            return False
+        if isinstance(result, (Frame, NotModified)):
+            if not self.face_on:
+                log.info("the server draws the desk face again")
+                self.face_on = True
+                self.face_reason = None
+                self.strip_cache = {}
+            return False
+        if not (isinstance(result, Refused) and result.status == 422
+                and result.code != "views-off"):
+            return False
+        if self.face_on:
+            log.warning("desk face off: %s", FACE_OFF_REASON)
+            self.strip_cache = {}
+        self.face_on = False
+        self.face_off_at = self.d.boottime()
+        self.face_reason = FACE_OFF_REASON
+        return True
+
     def _view_result(self, result, view: str, face: str | None = None) -> bool:
         """Book a view fetch's result. True if it turned the views or the desk
         face off, so the fetch without them follows at once."""
         if isinstance(result, (Frame, NotModified)):
             self._note_day(result, self.d.boottime())
-            if face is not None and not self.face_on:
-                log.info("the server draws the desk face again")
-                self.face_on = True
-                self.face_reason = None
-                self.strip_cache = {}
+            self._face_result(result, face)
             self.last_fetch_ok = True
             self.first_fetch_ok = True
             if not self.views:
@@ -2107,14 +2127,7 @@ class _Runner:
                 self._cache_strip(view, result)
             return False
         self.last_fetch_ok = False
-        if (face is not None and isinstance(result, Refused) and result.status == 422
-                and result.code != "views-off"):
-            if self.face_on:
-                log.warning("desk face off: %s", FACE_OFF_REASON)
-                self.strip_cache = {}
-            self.face_on = False
-            self.face_off_at = self.d.boottime()
-            self.face_reason = FACE_OFF_REASON
+        if self._face_result(result, face):
             return True
         reason = _views_off_reason(result)
         if reason is None:
@@ -2606,16 +2619,15 @@ class _Runner:
         view = self.ui.view
         recheck = (not self.views and d.key == "auto" and self.views_off_at is not None
                    and now - self.views_off_at >= VIEWS_RECHECK_S)
+        face = FACE if self.face_on else None
+        if (face is None and self.face_off_at is not None
+                and now - self.face_off_at >= FACE_RECHECK_S):
+            log.info("asking the server for the desk face again")
+            face = FACE
         if self.views or recheck:
             if recheck:
                 log.info("asking the server for the desk key's views again")
                 self.views_off_at = now
-            face = FACE if self.face_on else None
-            if (face is None and self.face_off_at is not None
-                    and now - self.face_off_at >= FACE_RECHECK_S):
-                log.info("asking the server for the desk face again")
-                self.face_off_at = now
-                face = FACE
             sent = (self.state.etag if self.state.view == view and not forced
                     and not self._day_changed() else None)
             result = self._fetch(sent, mode=view, tabs=True, face=face)
@@ -2624,8 +2636,8 @@ class _Runner:
         else:
             sent = (self.state.etag if self.state.view is None and not forced
                     and not self._day_changed() else None)
-            result = self._fetch(sent)
-            flipped, shown = False, None
+            result = self._fetch(sent, face=face)
+            flipped, shown = self._face_result(result, face), None
             if isinstance(result, (Frame, NotModified)):
                 self.first_fetch_ok = True
                 self._note_day(result, d.boottime())
@@ -2643,6 +2655,10 @@ class _Runner:
                     save_state(d.state_dir, self.state)
                 if shown:
                     self.view_seen = True
+                    # These are the glass's own bytes, so its strip is theirs:
+                    # a stored view painted before Desk key came on has none
+                    # recorded, and the first tap would draw no strip.
+                    self.glass_strip = result.strip
                 self.problems.ok(self._healthy_line())
                 self.next_poll = now + result.refresh_s
                 self.healthy = True
