@@ -189,10 +189,13 @@ describe('<DisplaysSection>', () => {
     unmount()
 
     // The cycle is 30 s, 3, 5 and 15 minutes, an hour: from the hour back to 30 s,
-    // which it shows by name.
+    // which it shows by name. An interval not on the list, which only the API
+    // sets, goes to the next choice above it, so 4 minutes goes to 5. One above
+    // the hour wraps to 30 s, as the hour does.
     for (const [from, label, to] of [
       [3600, 'Every hour', 30], [30, 'Every 30 seconds', 180],
       [180, 'Every 3 minutes', 300], [900, 'Every 15 minutes', 3600],
+      [240, 'Every 240 seconds', 300], [7200, 'Every 7,200 seconds', 30],
     ] as const) {
       m.displays.mockResolvedValue([{ ...DISPLAY, palette: 'eink', refresh_seconds: from }] as never)
       const { unmount: done } = mount()
@@ -210,6 +213,16 @@ describe('<DisplaysSection>', () => {
     expect(screen.queryByText(/more often than every 3 minutes/i)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Every hour' }))
     expect(m.patchDisplay).toHaveBeenLastCalledWith('tok-hallway', { refresh_seconds: 60 })
+  })
+
+  it('steps an interval off the list to the next choice above it', async () => {
+    // An e-ink display at 3 minutes switched to colour keeps its 3 minutes,
+    // which is not a colour choice: the next click is 5 minutes.
+    m.displays.mockResolvedValue([{ ...DISPLAY, refresh_seconds: 180 }] as never)
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: /set up/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Every 180 seconds' }))
+    expect(m.patchDisplay).toHaveBeenLastCalledWith('tok-hallway', { refresh_seconds: 300 })
   })
 
   it('points an e-ink screen at the raw framebuffer, not the PNG', async () => {

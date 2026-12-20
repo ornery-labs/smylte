@@ -368,8 +368,7 @@ export function DisplaysSection(
                         // showing the current value. A mode this build does not
                         // know (an older row, an API write) is not a missing
                         // catalogue key here: `indexOf` returns -1 and the next
-                        // press lands on the first mode, which is the same
-                        // recovery the refresh button already offers.
+                        // press lands on the first mode.
                         const i = DISPLAY_MODES.indexOf(d.mode)
                         void patch(d.token,
                           { mode: DISPLAY_MODES[(i + 1) % DISPLAY_MODES.length] })
@@ -408,11 +407,14 @@ export function DisplaysSection(
                     <button className="menu-toggle"
                       onClick={() => {
                         const choices: readonly number[] = REFRESH_CHOICES[d.palette]
-                        const i = choices.indexOf(d.refresh_seconds)
-                        // `indexOf` of a value not in the list is -1, so the
-                        // next one is choices[0] — which is what should happen
-                        // to a display carrying an interval the API set.
-                        const next = choices[(i + 1) % choices.length]
+                        // The next choice up, and from the last back to the
+                        // first: the choices are in ascending order. An
+                        // interval not on the list (one the API set, or a
+                        // display switched to colour at 3 minutes) goes to the
+                        // next choice above it, so an e-ink display at
+                        // 4 minutes goes to 5, not to 30 seconds. One above
+                        // the last choice goes to the first.
+                        const next = choices.find((c) => c > d.refresh_seconds) ?? choices[0]
                         void patch(d.token, { refresh_seconds: next })
                       }}>
                       {/* A value outside the choices comes from the API, or
