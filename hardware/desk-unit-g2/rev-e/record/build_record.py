@@ -258,14 +258,15 @@ TESTS = [
                  "pines and ivy as tone.",
          "record": "Photos of each, and which item any subject fails."},
         {"name": "Ghosting",
-         "do": "After a full refresh, with nothing changing and the idle return off (the default), tap to the next "
-               "view five times, a few minutes apart so the panel sleeps between them: 5 strip partials and 4 fast "
-               "pages, then the 5th page is full. Photograph each under raking light. Repeat with the case closed "
-               "and warm, and once with `SMYLTE_PANEL_STRIP_WINDOW=off`.",
+         "do": "After a full refresh, with nothing changing and the idle return off (the default), tap twice "
+               "quickly to skip a view, five times, a few minutes apart so the panel sleeps between them: 10 strip "
+               "partials and 4 fast pages, then the 5th page is full (`FULL_EVERY` is 10; `FAST_EVERY` is still 5, "
+               "so single taps bring the full page on the 6th). Photograph each under raking light. Repeat with the "
+               "case closed and warm, and once with `SMYLTE_PANEL_STRIP_WINDOW=off`.",
          "pass": "The full refresh leaves no residue. Between full refreshes the ghosting is acceptable to the eye. "
-                 "With the strip window on, nothing above the strip changes over the 5 strips.",
-         "record": "Photos, and the count at which ghosting first shows. Keep `FULL_EVERY` and `FAST_EVERY` at 5 or "
-                   "change them, and say which strip window you keep."},
+                 "With the strip window on, nothing above the strip changes over the 10 strips.",
+         "record": "Photos, and the count at which ghosting first shows. Keep `FULL_EVERY` at 10 and `FAST_EVERY` "
+                   "at 5 or change them, and say which strip window you keep."},
         {"name": "Type legibility",
          "do": "Print the real-size PDFs at 100%; the 100 mm bar must measure within 0.5 mm. Read them at 60 cm. "
                "Then paint the type sheet on the glass with `--paint` (firmware/README.md says how to make its "
@@ -276,11 +277,13 @@ TESTS = [
         {"name": "Partial-refresh speed",
          "do": "Film at 60 fps or more. Time from the key's release to the strip starting and to the strip "
                "finishing, with `SMYLTE_PANEL_STRIP_WINDOW` at `on`, `inside` and `off`. Time the full and fast "
-               "refreshes too. Try `SMYLTE_PANEL_COALESCE_S` at 1.0, 1.5 and 2.0.",
+               "refreshes too, and a routine whole-frame partial (a change made in the app). Try "
+               "`SMYLTE_PANEL_COALESCE_S` at 1.0, 1.5 and 2.0.",
          "pass": "The strip starts within about 0.5 s and finishes within about 0.9 s; both are estimates and lower "
                  "bounds. The journal's `painted … strip (partial) in N s, refresh M s` has M, the refresh phase, "
-                 "under 1.0 s, or the batch guard turns the quick modes off. The page starts the coalesce time "
-                 "after the last tap, and never sooner than 0.5 s after its strip.",
+                 "under 1.0 s, or the batch guard turns the quick modes off; so does the routine partial's "
+                 "`painted … (partial) in N s, refresh M s`. The page starts the coalesce time after the last tap, "
+                 "and never sooner than 0.5 s after its strip.",
          "record": "All the times, `PT_SCAN` 0 (`inside`) against 1 (`on`), and the coalesce you prefer."},
         {"name": "Strip orientation",
          "do": "Show Today on the glass and tap through all three views. Then turn Desk key off for the display, "
@@ -298,8 +301,9 @@ TESTS = [
          "do": "Set the home timezone in Settings → General. Leave the unit on past local midnight on each view in "
                "turn: Today, Now and Calendar, with `journalctl -u smylte-panel -f` open.",
          "pass": "On each view the journal says `the server's day is …: the next refresh is full`, and a full "
-                 "refresh follows at about 00:00:30, or at the 180 s floor. Today's date and drawing change with no "
-                 "tap. Now repaints in full even when nothing on it changed.",
+                 "refresh follows at about 00:00:30, or at the 180 s floor. A change before midnight was a partial "
+                 "refresh with no flash. Today's date and drawing change with no tap. Now repaints in full even when "
+                 "nothing on it changed.",
          "record": "The time of the refresh on each view, and the ghosting before and after."},
         {"name": "Temperature, case closed",
          "do": "Tape thermocouples to the panel's back at the SoC's height and at the top band. Read them after 1 h "
@@ -308,6 +312,18 @@ TESTS = [
          "pass": "The panel stays at or under 40 °C, and its rise is within the estimates: 2–5 K idle, 4–8 K "
                  "sustained. The SoC does not throttle at idle.",
          "record": "All the temperatures, the throttle flags, and the contrast and ghosting when warm."},
+        {"name": "Routine partials every 30 s",
+         "do": "Set the display to Every 30 seconds in Settings → Displays. With `journalctl -u smylte-panel -f` "
+               "open, start just after a full refresh: run `sudo systemctl restart smylte-panel`, make one change "
+               "in the app and wait for it to be painted (`painted … (full) …`: the first paint after a start is "
+               "full, and a restart onto an unchanged view paints nothing before it). Then make a change in the app "
+               "every minute or so, eleven times, leaving the unit to sleep between them. Film the glass.",
+         "pass": "Each change appears within about 30 s of being made, as a partial refresh with no black flash "
+                 "(`painted … (partial) in N s, refresh M s`, M under 1.0 s). The 11th is a full refresh, which "
+                 "waits for the 180 s floor if it falls due sooner (the journal says `a full refresh is due; it "
+                 "waits N s for the 180 s floor`). Ghosting before it is acceptable to the eye.",
+         "record": "The times, photos after 5 and 10 partials under raking light, the count at which ghosting "
+                   "first shows, and whether to keep `FULL_EVERY` at 10."},
     ]),
 ]
 

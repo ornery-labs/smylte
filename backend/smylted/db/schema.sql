@@ -714,8 +714,8 @@ CREATE TABLE IF NOT EXISTS displays (
     -- How often the panel is told to come back, in seconds. Advisory: it is
     -- reported in the frame and honoured by the browser page, and a firmware
     -- polling on its own schedule is neither helped nor hindered by it. Floored
-    -- at 60 by the service — an eink panel that repaints faster than that is
-    -- wearing itself out for a screen nobody is looking at that closely.
+    -- by the service at 60 for a colour display and 30 for e-ink, whose client
+    -- keeps its own floors (firmware/README.md).
     refresh_seconds  INTEGER NOT NULL DEFAULT 300,
     -- The panel's pixels, for the server-rendered image. NULL means the request
     -- has to say (`?w=&h=`), which is what a browser page never needs. Rotation

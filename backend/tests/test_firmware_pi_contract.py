@@ -89,7 +89,8 @@ def test_the_format_name_is_the_servers_inverted_one():
 
 
 def test_the_refresh_bounds_agree_with_the_server_and_the_driver():
-    assert P.MIN_REFRESH_S >= SmylteService._REFRESH_MIN_EINK_S
+    assert P.QUICK_REFRESH_S >= SmylteService._REFRESH_MIN_EINK_S
+    assert P.MIN_REFRESH_S == 180
     assert P.MAX_REFRESH_S == SmylteService._REFRESH_MAX_S
     assert P.FORCE_REPAINT_S < 86_400
     assert P.PAINT_MAX_S >= E.PAINT_WORST_S
@@ -240,10 +241,16 @@ def test_check_headers_refuses(items, kwargs, expected):
     assert P.check_headers(status, items, **kw) == expected
 
 
-@pytest.mark.parametrize("value", [None, "0", "1", "-5", "abc", "1e3", "", "9" * 99,
+@pytest.mark.parametrize("value", [None, "-5", "abc", "1e3", "", "9" * 99,
                                    " 300", "180"])
 def test_clamp_refresh_falls_back_to_the_floor(value):
     assert P.clamp_refresh(value) == 180
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("30", 30), ("5", 30), ("0", 30), ("1", 30), ("86401", 86_400), ("bad", 180)])
+def test_clamp_refresh_holds_a_readable_value_to_30_s_and_24_h(value, expected):
+    assert P.clamp_refresh(value) == expected
 
 
 def test_clamp_refresh_keeps_a_value_in_range():

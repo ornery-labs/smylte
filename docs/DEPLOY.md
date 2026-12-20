@@ -440,13 +440,16 @@ Pair a display in **Settings → Displays**. Each one has a token and these URLs
   zone. Without one, displays use the server's zone.
 - Renders are limited to 4,000,000 pixels. Larger requests get a 422.
 - `.bin` is always 1-bit and always drawn in the e-ink palette, and its
-  `X-Display-Refresh-Seconds` is never below 180. `.png` and `.bmp` are 1-bit
+  `X-Display-Refresh-Seconds` is never below the e-ink floor, 30. `.png` and `.bmp` are 1-bit
   only while the display is set to e-ink. In colour mode the same URL serves
   24-bit BGR (1,152,054 bytes at 800×480).
 - The PNG uses adaptive row filtering (needs zlib and all five unfilters), and
   the BMP is bottom-up with padded rows. On a Pico-class board, use `.bin`.
-- E-ink refresh is limited to every 180 seconds. Existing e-ink displays set
-  lower are raised on first start. Colour displays can refresh every 60 seconds.
+- E-ink displays can be set to refresh every 30 seconds, for the desk unit,
+  which paints routine changes as partial refreshes and keeps 180 s before any
+  full one. Other e-ink panels should stay at 3 minutes or more; the Pico client
+  keeps 180 s whatever it is told. Existing e-ink displays set below 30 s are
+  raised on first start. Colour displays can refresh every 60 seconds.
 - Every format answers 304 to a matching `If-None-Match`. The ETag excludes the
   timestamp, so it changes only when the picture does.
 - The month needs at least about 360×260 (`render.py::month_grid_fits`). Smaller

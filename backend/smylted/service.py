@@ -3731,18 +3731,24 @@ class SmylteService:
     # reports what it was told and nothing enforces it on a device.
     _REFRESH_MIN_S = 60
     _REFRESH_MAX_S = 86_400
-    # An EINK panel has a floor its glass imposes, and it is three minutes.
-    # Waveshare's own documentation for these screens says to set the refresh
-    # interval to at least 180 seconds, and to sleep or power the panel down
-    # between refreshes — "otherwise the screen will remain in a high voltage
-    # state for a long time, which will damage the e-Paper and cannot be
-    # repaired". A minute was on offer here, which on that hardware is the app
-    # recommending its own destruction.
+    # An EINK panel has floors its glass imposes. Waveshare's own documentation
+    # for these screens sets at least 180 seconds between updates, and requires
+    # the panel to sleep or be powered down in between — "otherwise the screen
+    # will remain in a high voltage state for a long time, which will damage the
+    # e-Paper and cannot be repaired". Its manual exempts panels that do partial
+    # refresh from the 180 seconds.
     #
-    # It is not a preference and so it is not a preference to set. A colour
+    # The floor here is what a display may be SET to, for the clients that can
+    # honour it: the desk unit's client (firmware/pi_epaper_7in5/panel.py)
+    # paints routine changes as partial refreshes no sooner than 30 s apart,
+    # and keeps 180 s before any full or fast one; the Pico client keeps 180 s
+    # whatever it is told. It is not a preference to set below that. A colour
     # display — an old tablet, an LCD in a hallway — has none of this and keeps
     # the 60s floor, because none of it is true of a backlight.
-    _REFRESH_MIN_EINK_S = 180
+    _REFRESH_MIN_EINK_S = 30
+    # A display switched to e-ink starts at 3 minutes or more, since most e-ink
+    # panels need that; 30 s is for the desk unit and is set on purpose.
+    _REFRESH_FLIP_EINK_S = 180
 
     @staticmethod
     def _refresh_floor(palette: str | None) -> int:
@@ -3777,9 +3783,9 @@ class SmylteService:
             "hide_done_habits": bool(row["hide_done_habits"]),
             "hide_done_tasks": bool(row["hide_done_tasks"]),
             # Clamped to the palette's floor on the way OUT, which is the
-            # safety net rather than the policy. A display stored at 60s before
-            # the eink floor existed would otherwise go on telling a panel to
-            # refresh every minute forever; no migration reaches a row nobody
+            # safety net rather than the policy. A display stored below the eink
+            # floor before it existed would otherwise go on telling a panel to
+            # refresh that often forever; no migration reaches a row nobody
             # edits, and this does. The write path above is what makes the
             # number the owner sees agree with it.
             "refresh_seconds": max(
@@ -3876,14 +3882,20 @@ class SmylteService:
                     f"{self._REFRESH_MAX_S}")
             out["refresh_seconds"] = seconds
         elif "palette" in out and existing:
-            # Switching an existing display to eink, without saying anything
+            # Switching an existing display's palette, without saying anything
             # about its interval. Refusing the write would be refusing a change
             # the owner DID make because of a value they did not touch, so the
-            # interval comes up to the floor as part of the same write and the
-            # DTO reports it — Settings shows 3 minutes the moment the palette
-            # flips, rather than a 422 about a field that is not on screen.
-            if (existing.get("refresh_seconds") or 0) < floor:
-                out["refresh_seconds"] = floor
+            # interval comes up as part of the same write and the DTO reports
+            # it — Settings shows it the moment the palette flips, rather than a
+            # 422 about a field that is not on screen. A display turned e-ink
+            # comes up to 3 minutes, not to the 30 s floor, which is for the
+            # desk unit and is set on purpose; one turned colour, or an e-ink
+            # one told e-ink again, comes up to its floor only.
+            target = (self._REFRESH_FLIP_EINK_S
+                      if palette == "eink" and existing.get("palette") != "eink"
+                      else floor)
+            if (existing.get("refresh_seconds") or 0) < target:
+                out["refresh_seconds"] = target
         for key in ("panel_width", "panel_height"):
             if key in out and out[key] is not None:
                 px = int(out[key])
@@ -3918,7 +3930,7 @@ class SmylteService:
         with self._lock:
             # Read the row FIRST: the refresh floor is a property of the palette
             # the display ends up with, and a PATCH that flips it to eink says
-            # nothing about the interval it is about to make illegal.
+            # nothing about the interval, which the flip raises to 3 minutes.
             current = store.get_display(self._conn, token)
             if current is None:
                 return None

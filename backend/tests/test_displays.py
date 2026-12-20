@@ -352,6 +352,7 @@ def test_display_crud_round_trips(svc):
     {"mode": "agenda"},                      # not one of the two it draws well
     {"palette": "sepia"},
     {"refresh_seconds": 5},                  # below the floor
+    {"palette": "eink", "refresh_seconds": 29},     # below the e-ink floor
     {"refresh_seconds": 200_000},
     {"rotation": 45},
     {"panel_width": 12},                     # below legibility
@@ -1524,13 +1525,17 @@ def test_raw_is_still_one_bit_when_the_display_is_set_to_colour(api):
 
 
 def test_an_eink_display_cannot_be_set_to_refresh_faster_than_its_glass(api):
-    """Waveshare rate these panels at one refresh per 180s and require them to
-    sleep in between — the alternative damages them beyond repair. A minute was
-    on offer, which on that hardware is the app recommending its own
-    destruction. A colour screen is a backlight and keeps the minute."""
+    """Waveshare rate these panels at one update per 180s and require them to
+    sleep in between — the alternative damages them beyond repair — and exempt
+    partial refresh. The desk unit paints routine changes as partial refreshes
+    30s apart, so an e-ink display may be set to 30s and no lower. A colour
+    screen is a backlight and keeps the minute."""
     refused = api.post("/api/displays",
-                       json={"name": "Panel", "palette": "eink", "refresh_seconds": 60})
-    assert refused.status_code == 422 and "180" in refused.text
+                       json={"name": "Panel", "palette": "eink", "refresh_seconds": 29})
+    assert refused.status_code == 422 and "30" in refused.text
+    eink = api.post("/api/displays",
+                    json={"name": "Desk", "palette": "eink", "refresh_seconds": 30})
+    assert eink.status_code == 201 and eink.json()["refresh_seconds"] == 30
 
     colour = api.post("/api/displays",
                       json={"name": "Tablet", "palette": "color", "refresh_seconds": 60})
@@ -1538,16 +1543,50 @@ def test_an_eink_display_cannot_be_set_to_refresh_faster_than_its_glass(api):
 
     # Flipping that display to eink says nothing about its interval, so refusing
     # the write would be refusing a change the owner DID make because of a value
-    # they did not touch. It comes up to the floor instead, and the DTO says so.
+    # they did not touch. It comes up to 3 minutes instead, and the DTO says so:
+    # 30 s is for the desk unit, and is set on purpose.
     flipped = api.patch(f"/api/displays/{colour.json()['token']}",
                         json={"palette": "eink"})
     assert flipped.status_code == 200 and flipped.json()["refresh_seconds"] == 180
+
+    # Saying e-ink again to an e-ink display is not a flip: 30 stays 30.
+    again = api.patch(f"/api/displays/{eink.json()['token']}", json={"palette": "eink"})
+    assert again.status_code == 200 and again.json()["refresh_seconds"] == 30
+    # And one flipped to colour comes up to the colour floor only.
+    to_colour = api.patch(f"/api/displays/{eink.json()['token']}", json={"palette": "color"})
+    assert to_colour.status_code == 200 and to_colour.json()["refresh_seconds"] == 60
+
+
+def test_an_eink_display_at_30_s_is_advised_30_and_a_colour_one_cannot_be(api):
+    """The desk unit's routine partials come 30 s apart, so the server lets an
+    e-ink display be set to 30 s, on create and on edit, and says so on `.bin`.
+    A colour display keeps its 60 s floor."""
+    made = api.post("/api/displays", json={
+        "name": "Desk", "palette": "eink", "refresh_seconds": 30,
+        "panel_width": 800, "panel_height": 480})
+    assert made.status_code == 201 and made.json()["refresh_seconds"] == 30
+    eink = made.json()["token"]
+    assert _bin(api, eink).headers["x-display-refresh-seconds"] == "30"
+    edited = api.post("/api/displays", json={
+        "name": "Shelf", "palette": "eink", "panel_width": 800, "panel_height": 480}).json()
+    patched = api.patch(f"/api/displays/{edited['token']}", json={"refresh_seconds": 30})
+    assert patched.status_code == 200 and patched.json()["refresh_seconds"] == 30
+
+    refused = api.post("/api/displays",
+                       json={"name": "Tablet", "palette": "color", "refresh_seconds": 30})
+    assert refused.status_code == 422 and "60" in refused.text
+    colour = api.post("/api/displays", json={
+        "name": "Tablet", "palette": "color", "refresh_seconds": 60,
+        "panel_width": 800, "panel_height": 480}).json()
+    assert api.patch(f"/api/displays/{colour['token']}",
+                     json={"refresh_seconds": 30}).status_code == 422
+    assert _bin(api, colour["token"]).headers["x-display-refresh-seconds"] == "60"
 
 
 def test_a_legacy_display_below_the_floor_can_still_be_edited(api):
     """The trap a merged-validation floor would spring.
 
-    A display stored at eink/60s before the floor existed must not become
+    A display stored at eink/10s before the floor existed must not become
     uneditable: renaming it sends only `{"name": ...}`, and a floor that
     validated the merged row would 422 on a field the caller never touched.
     """
@@ -1555,12 +1594,12 @@ def test_a_legacy_display_below_the_floor_can_still_be_edited(api):
                     json={"name": "Legacy", "palette": "color",
                           "refresh_seconds": 60}).json()
     svc = api.app.state.service
-    store.update_display(svc._conn, made["token"], {"palette": "eink"})
+    store.update_display(svc._conn, made["token"], {"palette": "eink", "refresh_seconds": 10})
     renamed = api.patch(f"/api/displays/{made['token']}", json={"name": "Hallway"})
     assert renamed.status_code == 200 and renamed.json()["name"] == "Hallway"
     # And it is reported at the floor rather than at what the row still says,
-    # so no panel is ever told 60 by a row nobody edited.
-    assert renamed.json()["refresh_seconds"] == 180
+    # so no panel is ever told 10 by a row nobody edited.
+    assert renamed.json()["refresh_seconds"] == 30
 
 
 def test_a_palette_override_reaches_the_render_without_changing_the_display(api):
@@ -1884,9 +1923,12 @@ def test_the_eink_refresh_migration_raises_a_stored_interval_and_leaves_colour(t
         fast_color = store.create_display(
             conn, "tok-color",
             {"name": "Tablet", "palette": "color", "refresh_seconds": 60})
+        at_floor = store.create_display(
+            conn, "tok-desk",
+            {"name": "Desk", "palette": "eink", "refresh_seconds": 30})
         # Behind the service's own floor, the way a row stored before it existed
         # would be.
-        conn.execute("UPDATE displays SET refresh_seconds=60 WHERE token=?",
+        conn.execute("UPDATE displays SET refresh_seconds=10 WHERE token=?",
                      (fast_eink["token"],))
         conn.commit()
 
@@ -1894,7 +1936,10 @@ def test_the_eink_refresh_migration_raises_a_stored_interval_and_leaves_colour(t
         store.init_db(conn)                      # the migration runs again
         eink = store.get_display(conn, fast_eink["token"])
         color = store.get_display(conn, fast_color["token"])
-    assert eink["refresh_seconds"] == SmylteService._REFRESH_MIN_EINK_S
+        desk = store.get_display(conn, at_floor["token"])
+    assert eink["refresh_seconds"] == SmylteService._REFRESH_MIN_EINK_S == 30
+    # A row at the floor is the owner's setting, and it is left alone.
+    assert desk["refresh_seconds"] == 30
     # An LCD has no such limit and its setting is the owner's to make.
     assert color["refresh_seconds"] == 60
 
@@ -2581,15 +2626,15 @@ def test_a_screen_is_a_raw_framebuffer_with_no_view_headers(api, kind):
 
 
 def test_a_screen_advises_at_least_the_eink_floor_on_a_colour_display(api):
-    # The colour palette's own floor is 60 s, so only the screen branch's
-    # max(..., eink floor) can make this 180.
+    # The colour palette's own floor (60 s) is above the e-ink floor (30 s), so
+    # the screen branch's max(..., eink floor) leaves the display's 60 as it is.
     made = api.post("/api/displays", json={
         "name": "Tablet", "panel_width": 800, "panel_height": 480,
         "refresh_seconds": 60}).json()
     assert made["palette"] == "color" and made["refresh_seconds"] == 60
     token = made["token"]
-    assert _bin(api, token, "&screen=confirm").headers[
-        "x-display-refresh-seconds"] == "180"
+    seconds = _bin(api, token, "&screen=confirm").headers["x-display-refresh-seconds"]
+    assert seconds == "60" and int(seconds) >= SmylteService._REFRESH_MIN_EINK_S
 
 
 def test_a_screen_fetch_stamps_last_seen(api):

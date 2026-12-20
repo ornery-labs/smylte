@@ -172,23 +172,44 @@ describe('<DisplaysSection>', () => {
     // The panel makers rate these at one refresh per 180s and require them to
     // sleep in between; the alternative damages them permanently. "Every
     // minute" on an e-ink display is the app recommending its own destruction.
+    // 30 seconds is for the desk unit, whose routine changes are partial
+    // refreshes, and the hint says so.
+    const hint = '“Every 30 seconds” is for the desk unit, which can update without a full ' +
+      'refresh. Other e-ink panels can be damaged by refreshing more often than every 3 minutes.'
     m.displays.mockResolvedValue([{ ...DISPLAY, palette: 'eink' }] as never)
     m.patchDisplay.mockImplementation(((_t: string, body: object) =>
       Promise.resolve({ ...DISPLAY, palette: 'eink', ...body })) as never)
     const { unmount } = mount()
     await userEvent.click(await screen.findByRole('button', { name: /set up/i }))
-    expect(screen.getByText(/more often than every 3 minutes/i)).toBeInTheDocument()
+    expect(screen.getByText(hint)).toBeInTheDocument()
 
     // Cycling from 5 minutes lands on 15, never on 1.
     await userEvent.click(screen.getByRole('button', { name: 'Every 5 minutes' }))
     expect(m.patchDisplay).toHaveBeenCalledWith('tok-hallway', { refresh_seconds: 900 })
     unmount()
 
-    // A colour screen is a backlight and keeps the minute, with no lecture.
-    m.displays.mockResolvedValue([DISPLAY] as never)
+    // The cycle is 30 s, 3, 5 and 15 minutes, an hour: from the hour back to 30 s,
+    // which it shows by name.
+    for (const [from, label, to] of [
+      [3600, 'Every hour', 30], [30, 'Every 30 seconds', 180],
+      [180, 'Every 3 minutes', 300], [900, 'Every 15 minutes', 3600],
+    ] as const) {
+      m.displays.mockResolvedValue([{ ...DISPLAY, palette: 'eink', refresh_seconds: from }] as never)
+      const { unmount: done } = mount()
+      await userEvent.click(await screen.findByRole('button', { name: /set up/i }))
+      await userEvent.click(screen.getByRole('button', { name: label }))
+      expect(m.patchDisplay).toHaveBeenLastCalledWith('tok-hallway', { refresh_seconds: to })
+      done()
+    }
+
+    // A colour screen is a backlight and keeps the minute, with no lecture, and
+    // is never offered 30 seconds: from the hour it goes back to the minute.
+    m.displays.mockResolvedValue([{ ...DISPLAY, refresh_seconds: 3600 }] as never)
     mount()
     await userEvent.click(await screen.findByRole('button', { name: /set up/i }))
     expect(screen.queryByText(/more often than every 3 minutes/i)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Every hour' }))
+    expect(m.patchDisplay).toHaveBeenLastCalledWith('tok-hallway', { refresh_seconds: 60 })
   })
 
   it('points an e-ink screen at the raw framebuffer, not the PNG', async () => {

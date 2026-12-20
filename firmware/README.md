@@ -63,7 +63,10 @@ since the board can't decompress.
 - **Refresh no more than every 180 seconds, and sleep the panel in between.**
   Waveshare says leaving it powered damages it permanently. `main.py` enforces
   `MIN_REFRESH_S = 180`, calls `epd.sleep()` on every path, and treats the
-  server's `X-Display-Refresh-Seconds` as a minimum only.
+  server's `X-Display-Refresh-Seconds` as a minimum only. The server may advise
+  as little as 30 s (an e-ink display set to Every 30 seconds, which is for the
+  desk unit's partial refreshes); the Pico refreshes in full and keeps its
+  180 s whatever it is told.
 - **Honour the ETag.** Send `If-None-Match` and do nothing on a **304**. A full
   refresh takes seconds and flashes the panel.
 
@@ -250,7 +253,7 @@ seated Pico would boot and fight the Pi on the same wires.
 | Hold again for about a second on "Shut down?", then let go | Draws "Update?" |
 | Tap once "Update?" is fully drawn | Draws "Updating…", runs the update, then draws "Updated", "Up to date" or "Update failed" |
 | Tap once the result is drawn, or wait 60 s | The view comes back (see "Updating from the key") |
-| Wait 10 s | "Shut down?" or "Update?" goes away and the view comes back. If the service has drawn nothing since it started (a restart onto an unchanged view), the glass goes white instead, and the view follows once the 3-minute floor allows |
+| Wait 10 s | "Shut down?" or "Update?" goes away and the view comes back. If the service has drawn nothing since it started (a restart onto an unchanged view), the glass goes white instead, and the view follows once the 30 s floor allows |
 | Press while the Pi is off | The Pi boots, and the service draws Today |
 
 **Let go after about a second. Never hold the key to wait for the screen: after
@@ -380,10 +383,10 @@ the values first.
 | Variable | Values | Default | Meaning |
 | --- | --- | --- | --- |
 | `SMYLTE_PANEL_PWR_PIN` | a free BCM pin, or `none` | `18` (also when unset or empty) | The Driver HAT's power switch. `none` uses no pin |
-| `SMYLTE_PANEL_REFRESH` | `fast` or `full` | `fast` | `fast`: the key's tab strip is a partial refresh, and every other refresh that allows one (pages, the prompt, leave paints, the wake paint and routine new frames) is fast, with a full refresh after 5 partial (strip) refreshes or 5 fast ones, counted apart (`FULL_EVERY`, `FAST_EVERY`). `full`: every refresh is full |
+| `SMYLTE_PANEL_REFRESH` | `fast` or `full` | `fast` | `fast`: the key's tab strip and routine new frames of the view on the glass are partial refreshes (a routine one sends the whole frame, with no flash, at least 30 s after the last refresh), and every other refresh that allows one (pages, the prompt, leave paints and a routine paint that changes the view, such as the idle return) is fast, with a full refresh after 10 partial refreshes (routine and strip) or 5 fast ones, counted apart (`FULL_EVERY`, `FAST_EVERY`). `full`: every refresh is full, and the routine ones at least 180 s apart (the key's stay exempt and budgeted) |
 | `SMYLTE_PANEL_STRIP_WINDOW` | `on`, `inside` or `off` | `on` (also when unset or empty) | `on`: the strip's partial refresh sends its own rows only, with PT_SCAN 1 as Waveshare sends it. `inside`: the same rows with PT_SCAN 0, for the hardware test. `off`: the whole frame, as before. A file written before this setting existed has no line for it, which means `on` |
 | `SMYLTE_PANEL_COALESCE_S` | 0.5 to 3.0, one decimal | `1.5` | Seconds after the last tap before the page is drawn |
-| `SMYLTE_PANEL_IDLE_RETURN_S` | `0`, or 60–86400 | `0` (off) | Seconds with no key before the glass goes back to Today. It is a routine refresh, so the 180 s floor applies |
+| `SMYLTE_PANEL_IDLE_RETURN_S` | `0`, or 60–86400 | `0` (off) | Seconds with no key before the glass goes back to Today. It is a fast refresh (it changes the view), so it comes at the idle time or at the 180 s floor after the last refresh, whichever is later, and the page is not updated while it waits |
 | `SMYLTE_PANEL_KEY` | `auto` or `off` | `auto` | `off`: the service never opens the key, and `panel-setup.sh` leaves logind alone, so a press powers the box off |
 
 After changing `SMYLTE_PANEL_KEY`, re-run `sudo ~/smylte/deploy/panel-setup.sh`:
@@ -392,10 +395,15 @@ it installs or removes the logind drop-in. After changing any other setting,
 
 ### What it does
 
-- The 180 s floor holds before every routine refresh (a new frame, the forced
-  repaint, the idle return, the first refresh of a new day), across restarts,
-  crashes and reboots. The key's
-  refreshes are exempt from it, and the budget bounds them. The last refresh's
+- The 180 s floor holds before every full or fast refresh that is not the
+  key's (a new frame painted in full, the forced repaint, the idle return and
+  any routine paint that changes the view, the first refresh of a new day), and
+  a 30 s floor before every routine partial refresh, across restarts, crashes
+  and reboots: the first paint after a start is full and waits the 180 s. A full
+  or fast refresh that falls due inside the 180 s (the tenth partial, a new day)
+  waits for it: the journal says `a full refresh is due; it waits N s for the
+  180 s floor`, and the frame is fetched again then. The key's
+  refreshes are exempt from the floors, and the budget bounds them. The last refresh's
   time, of any kind, is kept on CLOCK_BOOTTIME in
   `/var/lib/smylte-panel/state.json`, and is written before a refresh starts.
 - A stop never interrupts a refresh.
@@ -404,11 +412,15 @@ it installs or removes the logind drop-in. After changing any other setting,
 - It paints only a frame whose headers say exactly 800×480 `mono-hlsb-inverted`,
   48,000 bytes, and for a view the view it asked for.
 - The strip is a partial refresh of its own rows (436–480, or 0–44 at rotation
-  180, as the server's `X-Display-Tab-Strip` says). The key's pages, the prompt,
-  leave paints, the wake paint and routine new frames are fast refreshes. A full
-  refresh follows after 5 partial ones or 5 fast ones, counted apart
+  180, as the server's `X-Display-Tab-Strip` says). A routine new frame of the
+  view on the glass (the server's view changed, or the view after a white
+  screen or a notice) is a partial refresh of the whole frame, with no flash.
+  The key's pages, the prompt, leave paints and a routine paint that changes the
+  view on the glass (the idle return, a page the key could not draw, the views
+  going off while a page is up) are fast refreshes. A full refresh follows after
+  10 partial ones (routine and strip) or 5 fast ones, counted apart
   (`FULL_EVERY`, `FAST_EVERY`), so with view switches only it lands on every
-  fifth switch's page. The "Off" screen, `--clear`, `--paint`, the forced
+  sixth switch's page. The "Off" screen, `--clear`, `--paint`, the forced
   repaint, the first page or routine refresh of a new day (a tab strip drawn before it is
   still partial) and the first paint after a start are
   always full, except that the prompt is always fast, even when it is the first
@@ -425,7 +437,8 @@ it installs or removes the logind drop-in. After changing any other setting,
 - Midnight: the first page or routine refresh of a new day is full; a tab strip before it
   stays partial. A frame with a new
   `X-Display-Day` is painted in full; on a 304 the panel fetches again without
-  its ETag and paints that in full. The 180 s floor still holds, and the next
+  its ETag and paints that in full. That full refresh still waits for the 180 s
+  floor (a poll inside it fetches again at the floor), and the next
   poll comes no later than 30 s after midnight (`X-Display-Day-Ends-In`). The
   journal says `the server's day is …: the next refresh is full`.
 - The desk face: every fetch of a view asks for `face=desk`, the stored view's
@@ -434,7 +447,7 @@ it installs or removes the logind drop-in. After changing any other setting,
   at once, the Status line ends `· desk face off: …`, and it asks again at its
   first routine fetch once 15 min have passed since that 422. An older smylted
   that does not know `face` answers with its own face and no 422.
-- The batch guard: a partial refresh that takes longer than 1.0 s
+- The batch guard: a partial refresh (the strip's or a routine one) that takes longer than 1.0 s
   (`QUICK_PARTIAL_MAX_S`), or a fast refresh longer than 3.0 s
   (`QUICK_FAST_MAX_S`), looks like a panel from before the 2023 batch. The
   panel then turns quick refresh off, and draws everything in full. Setting
@@ -586,9 +599,9 @@ Do these once, at bring-up.
      systemd restarts it, `pinctrl get 17` must read low. That shows
      `ExecStopPost` ran. This matters because the Pi 5 keeps a GPIO output's
      level after its process dies.
-- Strip partials: tap five times, each after several idle minutes so the panel
+- Strip partials: tap six times, each after several idle minutes so the panel
   sleeps between them. The tab must change cleanly with no ghost, nothing above
-  the strip may change, and the fifth switch's page is a full refresh. Repeat
+  the strip may change, and the sixth switch's page is a full refresh. Repeat
   with `SMYLTE_PANEL_STRIP_WINDOW=off` and compare.
 - Midnight: leave it on past local midnight on each view, with the home timezone
   set. The journal says `the server's day is …: the next refresh is full`, then a

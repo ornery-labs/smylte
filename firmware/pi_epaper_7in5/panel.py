@@ -22,10 +22,13 @@
 #
 # What it guarantees, and how:
 #
-#   * At least 180 s between routine refreshes (a new frame, the 23-hour repaint,
-#     the idle return), across restarts, crash loops and reboots. Waveshare's
-#     spec: "Each update must be at least 180 s apart", with an exception for
-#     panels that do partial refresh. The time of the last refresh of any kind
+#   * At least 180 s before any full or fast refresh that is not the key's (a
+#     new frame painted in full, the 23-hour repaint, a routine paint that
+#     changes the view, such as the idle return), and at least 30 s before a
+#     routine partial refresh, across restarts, crash loops and reboots.
+#     Waveshare's datasheet: "Each update interval time should be minimum at 180
+#     seconds"; its manual's FAQ exempts panels that do partial refresh, which it
+#     documents as having no flicker. The time of the last refresh of any kind
 #     is kept on CLOCK_BOOTTIME in a state file, and a refresh is recorded
 #     BEFORE it starts, so a crash halfway through still counts. See
 #     floor_ok_at(). The key's refreshes are exempt from the floor, and are
@@ -46,12 +49,19 @@
 #     for one a day against ghosting, even if the server's frame has not
 #     changed. It is measured from the last full refresh: fast and partial ones
 #     do not count, and a full one is forced after every FULL_EVERY partial
-#     (strip) ones and after every FAST_EVERY fast ones, counted apart. Never
-#     later than 23 (or 25) hours after this process started, and by the wall
+#     (routine and strip) ones and after every FAST_EVERY fast ones, counted
+#     apart. Never later than 23 (or 25) hours after this process started, and by the wall
 #     clock when the last full refresh recorded a synced one and the clock is
 #     synced now (give or take the floor and one PING_SLICE_S to notice a
 #     sync). Like any refresh it needs its write-ahead record, so none starts
 #     while the state file cannot be written.
+#   * No flash for a routine change. While quick refresh is on, a routine new
+#     frame of the view on the glass is a whole-frame partial refresh; one that
+#     changes the view (the idle return) is fast; the full ones are as above.
+#     The idle return comes at the idle time or at the 180 s floor after the
+#     last refresh, whichever is later, and the page is not updated while it
+#     waits. With quick refresh off (SMYLTE_PANEL_REFRESH=full, or the batch
+#     guard), every refresh is full.
 #   * The key. The Pi 5's power button, read as an input device (logind is
 #     told to ignore it, so with this service stopped it does nothing). A tap
 #     shows the next view (Today, Now, Calendar): the tab strip first, as a
@@ -142,7 +152,10 @@ UPDATE_SCREENS = SCREENS[2:]       # all must be cached for the update to be off
 NOTICES = ("updated", "up-to-date", "update-failed")
 
 # ── the glass ────────────────────────────────────────────────────────────────
-MIN_REFRESH_S = 180         # Waveshare: never sooner. Not configurable.
+MIN_REFRESH_S = 180         # Waveshare: the floor before any full or fast refresh
+                            # that is not the key's. Not configurable.
+QUICK_REFRESH_S = 30        # the floor before a routine partial refresh, while quick
+                            # refresh is on. Not configurable.
 MAX_REFRESH_S = 86_400
 FORCE_REPAINT_S = 82_800    # 23 h: repaint even an unchanged frame
 FORCE_REPAINT_DAY_S = 90_000    # 25 h, when the server sends X-Display-Day: a
@@ -150,10 +163,11 @@ FORCE_REPAINT_DAY_S = 90_000    # 25 h, when the server sends X-Display-Day: a
 DAY_SLACK_S = 30            # the routine poll comes this long after midnight
 DAY_ENDS_MAX_S = 90_000     # a local day is at most 25 h (a DST change)
 PAINT_MAX_S = 90            # >= the driver's PAINT_WORST_S (checked in CI)
-FULL_EVERY = 5              # a full refresh after this many partial (strip) ones
+FULL_EVERY = 10             # a full refresh after this many partial ones (routine and strip)
 FAST_EVERY = 5              # and after this many fast ones, counted apart
 # A panel from before Waveshare's 2023 batch takes far longer than this for a
-# partial or a fast refresh; past these, quick refresh is turned off for good.
+# partial or a fast refresh, and its image is bad; past these, quick refresh is
+# turned off for good.
 QUICK_PARTIAL_MAX_S = 1.0
 QUICK_FAST_MAX_S = 3.0
 
@@ -449,10 +463,10 @@ def check_headers(status: int, items, *, chunked: bool = False,
 
 
 def clamp_refresh(value: str | None) -> int:
-    """The server's advised interval, held to [180 s, 24 h]. 180 if unreadable."""
+    """The server's advised interval, held to [30 s, 24 h]. 180 if unreadable."""
     if value is None or not REFRESH_RE.fullmatch(value):
         return MIN_REFRESH_S
-    return min(MAX_REFRESH_S, max(MIN_REFRESH_S, int(value)))
+    return min(MAX_REFRESH_S, max(QUICK_REFRESH_S, int(value)))
 
 
 def parse_day(value: str | None) -> str | None:
@@ -485,7 +499,8 @@ class State:
     `painted_*` is the last refresh of any kind (the floor's), `full_*` the
     last full one (the 23-hour repaint's). `view` is the view whose whole
     frame is on the glass, if one is; `partial_count` counts the partial
-    (strip) refreshes since the last full one and `fast_count` the fast ones;
+    (routine and strip) refreshes since the last full one and `fast_count` the
+    fast ones;
     `off` says the off screen is on the glass; `quick_disabled` is the batch
     guard's verdict; `full_day` is the server's X-Display-Day when the last
     full refresh ended, or None.
@@ -1047,13 +1062,17 @@ class Ui:
         if self.page_due is not None and now >= self.page_due:
             self.page_due = None
             return [Page(self.view)]
-        if (self.idle_s > 0 and self.view != TODAY and self.page_due is None
-                and now - self.last_key >= self.idle_s and gate_open
-                and now >= floor_at):
+        if self.idle_due(now) and gate_open and now >= floor_at:
             self.view = TODAY
             self.last_key = now
             return [Idle()]
         return []
+
+    def idle_due(self, now: float) -> bool:
+        """The idle return's time has come, whether or not the glass may be
+        refreshed yet."""
+        return (self.mode == "browse" and self.idle_s > 0 and self.view != TODAY
+                and self.page_due is None and now >= self.last_key + self.idle_s)
 
     def painted_view(self, v: str) -> list:
         if v == self.view:
@@ -1851,6 +1870,7 @@ class _Runner:
             self.unsaved = False    # retried after each fetch until it is on disk
         self.state = state
         self.floor_at = floor_ok_at(state, start)
+        self.full_floor_at = self.floor_at
         self.screens: dict[str, bytes] = {}
         for kind in SCREENS:
             frame = load_screen(d.state_dir, kind)
@@ -1876,8 +1896,11 @@ class _Runner:
         # The glass as this process last drew it, and its tab strip's rows.
         self.glass: bytes | None = None
         self.glass_strip: tuple[int, int] | None = None
+        # The view whose page is on the glass: None for white, a screen, a
+        # legacy frame, or nothing painted. A strip partial keeps the page's.
+        self.glass_view: str | None = None
         # The glass and its record from before the prompt: (bytes, view, etag,
-        # strip rows), repainted on the way back.
+        # strip rows, glass_view), repainted on the way back.
         self.pre_prompt: tuple | None = None
         self.strip_cache: dict[str, tuple[tuple[int, int], bytes]] = {}
         self.views = d.key == "auto"
@@ -2056,8 +2079,13 @@ class _Runner:
         self.day_ends_at = (now + result.day_ends_s if result.day_ends_s is not None
                             else None)
 
+    def _quick(self) -> bool:
+        """Quick refresh (partial and fast) is on for this panel."""
+        return self.d.refresh == "fast" and not self.state.quick_disabled
+
     def _kind(self, purpose: str) -> str:
-        """full or fast, in §4.5's order of precedence."""
+        """full, fast or partial, in §4.5's order of precedence. "view" is a routine
+        paint that changes the view on the glass, which is fast."""
         if self.d.refresh == "full" or self.state.quick_disabled:
             return "full"
         if purpose == "prompt":
@@ -2067,6 +2095,8 @@ class _Runner:
         if (self.state.partial_count >= FULL_EVERY or self.state.fast_count >= FAST_EVERY
                 or self._day_changed()):
             return "full"
+        if purpose == "routine" and self.glass is not None:
+            return "partial"
         return "fast"
 
     def _strip_ok(self, view: str) -> bool:
@@ -2175,7 +2205,7 @@ class _Runner:
         not be saved and nothing was sent to the panel. A panel failure is
         logged and raised as _PanelFailed."""
         window = self.d.strip_window
-        rows = strip if kind == "partial" and window != "off" else None
+        rows = strip if purpose == "strip" and kind == "partial" and window != "off" else None
         try:
             done, end = _paint(self.d, self.state, frame, etag=etag, view=view,
                                kind=kind, off=off, old=old, rows=rows,
@@ -2195,19 +2225,24 @@ class _Runner:
                                        f"crash); retrying every {ERROR_RETRY_S} s")
             return None
         self.state = done
-        self.floor_at = end + MIN_REFRESH_S
         self.glass, self.glass_strip = frame, strip
+        if purpose != "strip":
+            self.glass_view = view
         self.painted_any = True
         last = getattr(self.d.panel, "last_refresh_s", None)
         if isinstance(last, (int, float)) and not isinstance(last, bool) and (
                 (kind == "partial" and last > QUICK_PARTIAL_MAX_S)
                 or (kind == "fast" and last > QUICK_FAST_MAX_S)):
             # The batch guard: a panel this slow at quick refreshes is an old
-            # batch, and quick refreshes would harm it.
+            # batch, whose image they spoil.
             self.state = dataclasses.replace(self.state, quick_disabled=True)
             save_state(self.d.state_dir, self.state)
             self.problems.set("quick", "fast refresh is off: this panel looks like a "
                                        "pre-2023 batch; see firmware/README.md")
+        # Set after the batch guard, so a partial that turned quick refresh off
+        # gets the 180 s floor.
+        self.floor_at = end + (QUICK_REFRESH_S if self._quick() else MIN_REFRESH_S)
+        self.full_floor_at = end + MIN_REFRESH_S
         return end
 
     def _viewed(self) -> None:
@@ -2376,6 +2411,7 @@ class _Runner:
                 self.next_poll = max(self.next_poll, now + backoff)
             return None
         if self.glass is not None and result.body == self.glass:
+            self.glass_view = view
             if (self.state.view, self.state.etag) != (view, result.etag):
                 self.state = dataclasses.replace(self.state, view=view, etag=result.etag)
                 save_state(self.d.state_dir, self.state)
@@ -2402,7 +2438,8 @@ class _Runner:
         if action.kind != "update":
             # "Update?" follows "Shut down?": the way back is to the glass
             # from before the first prompt.
-            self.pre_prompt = ((self.glass, self.state.view, self.state.etag, self.glass_strip)
+            self.pre_prompt = ((self.glass, self.state.view, self.state.etag, self.glass_strip,
+                                self.glass_view)
                                if self.glass is not None else None)
         r = self._drain(action)
         if r:
@@ -2570,9 +2607,10 @@ class _Runner:
             self.ui.leave_done(self.d.boottime())
             return None
         if pre is not None:
-            frame, view, etag, strip = pre
-            self._draw(frame, purpose="leave", kind=self._kind("leave"), etag=etag,
-                       view=view, strip=strip)
+            frame, view, etag, strip, glass_view = pre
+            if self._draw(frame, purpose="leave", kind=self._kind("leave"), etag=etag,
+                          view=view, strip=strip) is not None:
+                self.glass_view = glass_view
         else:
             # Nothing to go back to: white, so the glass never shows a prompt
             # that is no longer armed, until the routine fetch can draw.
@@ -2610,6 +2648,12 @@ class _Runner:
         d = self.d
         now = d.boottime()
         if not (self._routine_eligible() and self._gate_open(now) and now >= self._due()):
+            return None
+        if self.ui.idle_due(now) and now < self.full_floor_at:
+            # The idle return is due and waits for the 180 s floor. Paint
+            # nothing of the page meanwhile: each partial would move the
+            # floor on, and the idle return would never come.
+            self.next_poll = self.full_floor_at
             return None
         # The sync flag is read once per fetch: a sync that lands during the
         # fetch is then picked up by the next iteration, not lost in between.
@@ -2653,6 +2697,7 @@ class _Runner:
                     self.state = dataclasses.replace(self.state, etag=result.etag,
                                                      view=shown)
                     save_state(d.state_dir, self.state)
+                self.glass_view = shown
                 if shown:
                     self.view_seen = True
                     # These are the glass's own bytes, so its strip is theirs:
@@ -2668,15 +2713,38 @@ class _Runner:
                     return EX_OK
                 if self.gestures.pressed or self.actions:
                     return None     # the key first; next_poll as it was
+                # A paint that changes which view the glass shows (the idle
+                # return, a page the key did not draw, or the views going off
+                # while a page is up) is fast, like the key's page switch:
+                # nearly every pixel changes.
+                changes_view = (self.glass_view is not None
+                                and shown != self.glass_view)
+                kind = self._kind("forced" if forced
+                                  else "view" if changes_view else "routine")
+                if (kind != "partial" and not self.exempt_first_view
+                        and d.boottime() < self.full_floor_at):
+                    # A full or fast refresh fell due inside the 180 s floor (the
+                    # tenth partial, the day changing, a page the key did not
+                    # draw, or the views going off while a page is up): fetch
+                    # again at the floor. The fetch itself succeeded. The idle
+                    # return seldom waits here, since Ui.tick holds it to the
+                    # floor; one whose fetch failed can.
+                    log.info("a %s refresh is due; it waits %.0f s for the %d s floor",
+                             kind, self.full_floor_at - d.boottime(), MIN_REFRESH_S)
+                    self.next_poll = self.full_floor_at
+                    self.problems.ok(self._healthy_line())
+                    self.healthy = True
+                    self.cap_synced = synced
+                    return None
                 if not self.exempt_first_view and d.boottime() < self.floor_at:
                     # cannot happen; belt and braces
                     log.error("refusing to refresh %.0f s inside the floor",
                               self.floor_at - d.boottime())
                     self.next_poll = self.floor_at
                     return None
-                end = self._draw(result.body, purpose="routine",
-                                 kind=self._kind("forced" if forced else "routine"),
+                end = self._draw(result.body, purpose="routine", kind=kind,
                                  etag=result.etag, view=shown,
+                                 old=self.glass if kind == "partial" else None,
                                  strip=result.strip if shown else None)
                 if end is None:
                     self.next_poll = now + ERROR_RETRY_S
@@ -2831,8 +2899,10 @@ class _Runner:
                     return code
             self._poll_update(now)
             if not self.gestures.pressed:
+                # The idle return's paint is fast, so it waits for the 180 s
+                # floor; _routine paints nothing of the page meanwhile.
                 self.actions.extend(self.ui.tick(now, gate_open=self._gate_open(now),
-                                                 floor_at=self.floor_at))
+                                                 floor_at=self.full_floor_at))
             # 4-6. Actions, the routine fetch, a background fetch.
             code = self._run_actions()
             if code is not None:

@@ -435,7 +435,7 @@ write_settings() {
 # The e-Paper Driver HAT switches the panel's power on BCM18. The Pico module
 # ignores it (GPIO18 is unconnected there). `none` turns it off.
 SMYLTE_PANEL_PWR_PIN=18
-# fast: partial and fast refreshes, key and routine alike, with a full one after every 5 (panels sold after Sept 2023). full: full refreshes only.
+# fast (the default): routine changes and the key's strip are partial refreshes, pages fast, and a full one after 10 partials or 5 fast ones (panels sold after Sept 2023). full: full refreshes only, the routine ones at most every 180 s (the key's stay exempt and budgeted).
 SMYLTE_PANEL_REFRESH=fast
 # Seconds with no key before the screen goes back to Today. 0 is off; otherwise 60-86400.
 SMYLTE_PANEL_IDLE_RETURN_S=0

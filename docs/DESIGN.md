@@ -374,10 +374,14 @@ once it has passed, 23 or 25 hours on a change of summer time), and
 ride on the 304 as well, because a view can be the same bytes either side of
 midnight.
 
-**Refresh and caching.** E-ink is limited to one refresh every three minutes,
-because panel makers say faster refreshes damage the screen permanently. That
-is the rule for routine refreshes, which keep the 180 s floor; the desk key's
-refreshes are budgeted by the client (`firmware/README.md`). Colour
+**Refresh and caching.** E-ink can be set to refresh every 30 seconds, for the
+desk unit. Panel makers set 180 s between updates, because faster ones damage
+the screen permanently, and exempt partial refresh: the desk unit's client
+paints routine changes as whole-frame partial refreshes no sooner than 30 s
+apart, and keeps 180 s before any full or fast refresh that is not the key's.
+The Pico client keeps 180 s whatever it is told, and other e-ink panels should
+stay at three minutes or more. The desk key's refreshes are budgeted by the
+client (`firmware/README.md`). Colour
 screens can refresh every minute. Every response answers 304 to a matching
 `If-None-Match`, so a panel polling every five minutes doesn't flash 288 times a
 day to redraw a month that changed twice. Content is built once
@@ -1165,7 +1169,8 @@ can't signal or rewrite the process guarding the glass. The cost is re-running
 `panel-setup.sh` after a client change, because autopull doesn't.
 
 **The floor on CLOCK_BOOTTIME, with a write-ahead record.** The 180 s floor must
-hold across crashes and reboots, and boot time restarts from zero at every boot,
+hold across crashes and reboots (the first paint after a start is full, so a
+crash loop cannot flash every 30 s), and boot time restarts from zero at every boot,
 so the rule is a lower bound on the real time since the last refresh ended. A
 time at or before this process's start may be from this boot or an earlier one,
 and either way waiting until it plus 180 s is enough. A time after the start must
@@ -1200,13 +1205,26 @@ Whether the controller leaves the rest of the glass alone when its RAM there is
 stale after deep sleep is for the hardware to settle, so
 `SMYLTE_PANEL_STRIP_WINDOW=off` keeps the full-window partial.
 
-**Partial and fast refreshes are counted apart.** A windowed partial drives only
-the strip and a fast refresh the whole glass, so each kind counts to 5 on its own
-(`FULL_EVERY`, `FAST_EVERY`) before a full refresh. The strip is never refused
-for a full refresh that is due, except for a tap between the fifth strip and the
-full page after it. With view switches only, the full refresh lands on every
-fifth switch's page. The state file is version 3; versions 1 and 2 migrate with a
-full refresh due.
+**Routine changes are partial refreshes.** While quick refresh is on, a routine
+new frame of the view on the glass is a partial refresh of the whole frame (never
+cut to the strip's rows), so a change shows with no flash, 30 s after the last
+refresh at the soonest. A routine paint that changes the view on the glass (the
+idle return, a page the key could not draw, the views going off while a page is
+up) is fast, as the key's page is, since nearly every pixel changes. The idle
+return comes at the idle time or at the 180 s floor, whichever is later, and the
+page is not updated while it waits, so a tap meanwhile still steps from the page
+on the glass. A full or fast refresh that falls due inside the 180 s floor is
+not painted: the fetch is repeated at the floor. With quick refresh off every
+refresh is full, and the routine ones at least 180 s apart (the key's stay
+exempt and budgeted).
+
+**Partial and fast refreshes are counted apart.** A partial and a fast refresh
+drive the glass with different waveforms, so partials (routine and strip) count
+to 10 and fast ones to 5 on their own (`FULL_EVERY`, `FAST_EVERY`) before a full
+refresh. The strip is never refused for a full refresh that is due, except for a
+tap between the tenth partial and the full page after it. With view switches
+only, the full refresh lands on every sixth switch's page. The state file is
+version 3; versions 1 and 2 migrate with a full refresh due.
 
 **Midnight comes from the server.** The owner's day is the server's, in its home
 timezone. Every `.bin` view response says the day it was drawn for

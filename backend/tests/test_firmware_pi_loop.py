@@ -1,14 +1,15 @@
 """The Pi panel client's service loop, held to the promises panel.py makes.
 
-`firmware/pi_epaper_7in5/panel.py` promises the glass at least 180 s between
-refreshes, across restarts, crash loops and reboots; a refresh that a stop
-never interrupts; a write-ahead record on disk before the panel is touched; a
-repaint at least every 23 hours; and a token that never reaches a log. None of
-that can be seen on a CI runner with no panel, so this file runs the REAL
-`run()`, `clear()` and `main()` on fakes: a scripted fetch, a fake panel whose
-calls cost fake time, and a waiter that advances a fake CLOCK_BOOTTIME instead
-of sleeping. Nothing here waits for real, touches hardware or the network, or
-imports gpiod, spidev or Waveshare's code.
+`firmware/pi_epaper_7in5/panel.py` promises the glass at least 180 s before
+any full or fast refresh that is not the key's and at least 30 s before a
+routine partial one, across restarts, crash loops and reboots; a refresh that
+a stop never interrupts; a write-ahead record on disk before the panel is
+touched; a repaint at least every 23 hours; and a token that never reaches a
+log. None of that can be seen on a CI runner with no panel, so this file runs
+the REAL `run()`, `clear()` and `main()` on fakes: a scripted fetch, a fake
+panel whose calls cost fake time, and a waiter that advances a fake
+CLOCK_BOOTTIME instead of sleeping. Nothing here waits for real, touches
+hardware or the network, or imports gpiod, spidev or Waveshare's code.
 
 The floor is the one promise a bug would break silently and expensively (the
 glass wears out, nothing logs), so it is checked over hundreds of cycles, from
@@ -521,22 +522,30 @@ def test_the_floor_holds_over_500_cycles_whatever_the_server_advises(floor_run):
     assert code == 0
     paints = h.panel.paints()
     assert len(paints) >= 100
-    for (_, prev_end), (next_init, _) in zip(paints, paints[1:]):
+    assert len(h.panel.modes) == len(paints)
+    for (_, prev_end), (next_init, _), kind in zip(paints, paints[1:], h.panel.modes[1:]):
         # In the form run() itself compares, so float rounding of the fake
-        # costs cannot make a kept floor look broken.
-        assert next_init >= prev_end + P.MIN_REFRESH_S
+        # costs cannot make a kept floor look broken. A routine partial keeps
+        # the 30 s floor, a full or fast refresh the 180 s one.
+        floor = P.QUICK_REFRESH_S if kind == "partial" else P.MIN_REFRESH_S
+        assert next_init >= prev_end + floor
 
 
 def test_no_fetch_happens_before_a_paint_would_be_allowed(floor_run):
-    """A fetched frame is never held back waiting for the floor: by the time
-    it arrives it may be painted, so the glass never shows a stale one."""
+    """No fetch comes before a routine partial would be allowed, and a fetched
+    frame is never held back: one that finds a full refresh due inside the
+    180 s floor is not painted but fetched again at the floor, so the glass
+    never shows a stale one."""
     _, h = floor_run
     paints = h.panel.paints()
     assert paints
     for t, _ in h.fetches:
         ends = [end for _, end in paints if end <= t]
         if ends:
-            assert t >= ends[-1] + P.MIN_REFRESH_S
+            assert t >= ends[-1] + P.QUICK_REFRESH_S
+    for p in h.painted:
+        newest = max(i for i, f in enumerate(h.requests) if f.t <= p.t0)
+        assert p.frame == frame(newest)
 
 
 def test_the_floor_holds_across_a_restart_in_the_same_boot(tmp_path):
@@ -2013,8 +2022,10 @@ def checks(*hs: Harness) -> None:
             assert h.runner.bucket.tokens >= 0
     for prev, p in zip(painted, painted[1:]):
         if p.purpose == "routine" and id(p) not in allowed:
-            assert p.t0 >= prev.t1 + P.MIN_REFRESH_S - 1e-6, \
-                f"a routine paint {p.t0 - prev.t1:.1f} s after the last refresh"
+            # A routine partial keeps the 30 s floor; a full or fast one, 180 s.
+            floor = P.QUICK_REFRESH_S if p.kind == "partial" else P.MIN_REFRESH_S
+            assert p.t0 >= prev.t1 + floor - 1e-6, \
+                f"a routine {p.kind} paint {p.t0 - prev.t1:.1f} s after the last refresh"
 
 
 def key_paints(h: Harness, after: float = 300.0) -> list[tuple[str, str]]:
@@ -2485,9 +2496,12 @@ def test_p8_a_key_page_that_fails_leaves_the_view_to_the_routine_schedule(tmp_pa
     assert strip.purpose == "strip"
     page, routine = fetched(h, 390)[:2]
     assert (page.mode, page.etag) == ("now", None)
-    assert routine.t >= strip.t1 + P.MIN_REFRESH_S
+    assert routine.t >= strip.t1 + P.QUICK_REFRESH_S
     assert (routine.mode, routine.etag) == ("now", None)
+    # The page changes the view on the glass, so it is fast, at the 180 s floor.
     assert h.painted[-1].frame == view_frame("now")
+    assert (h.painted[-1].purpose, h.painted[-1].kind) == ("routine", "fast")
+    assert h.painted[-1].t0 >= strip.t1 + P.MIN_REFRESH_S
     checks(h)
 
 
@@ -2507,7 +2521,8 @@ def test_t7a_the_server_down_from_the_start_keeps_the_glass_white_after_a_prompt
     # 5 s retries before the first paint, then the usual 60 s.
     gaps = [b.t - a.t for a, b in zip(h.requests, h.requests[1:]) if b.t < 2000]
     assert gaps[0] == pytest.approx(P.STARTUP_RETRY_S, abs=0.01)
-    assert min(g for g, f in zip(gaps, h.requests[1:]) if f.t > 340) >= P.ERROR_RETRY_S - 0.01
+    # From one retry scheduled after the first paint to the next.
+    assert min(g for g, f in zip(gaps, h.requests) if f.t > 340) >= P.ERROR_RETRY_S - 0.01
     checks(h)
 
 
@@ -2534,7 +2549,7 @@ def test_the_idle_return_does_not_cut_a_routine_429_short(tmp_path):
     h = desk(tmp_path, keys=tap(400), until=1500, idle_s=600, server=server)
     assert h.run() == 0
     [throttled] = [f for f in fetched(h, 580) if f.screen is None]
-    assert throttled.t < 590
+    assert throttled.t < 400 + 600      # before the idle return
     assert h.runner.ui.view == "habits"     # the idle return came, and fetched nothing
     assert h.runner.next_poll >= throttled.t + 3600
     checks(h)
@@ -2652,7 +2667,7 @@ def test_t10_usr1_during_the_prompt_goes_back_to_white_then_the_view(tmp_path):
     assert h.run() == 0
     assert [(p.purpose, p.kind, what(p.frame)) for p in h.painted if p.t0 > 300] == [
         ("prompt", "fast", "confirm"), ("leave", "full", "white"),
-        ("routine", "fast", "view:habits")]
+        ("routine", "partial", "view:habits")]
     checks(h)
 
 
@@ -2666,7 +2681,9 @@ def test_a_restart_onto_an_unchanged_view_leaves_the_prompt_to_white_then_the_vi
     assert [(p.purpose, what(p.frame)) for p in h.painted] == [
         ("prompt", "confirm"), ("leave", "white"), ("routine", "view:habits")]
     white_end, view = h.painted[1].t1, h.painted[2]
-    assert white_end + P.MIN_REFRESH_S <= view.t0 <= white_end + P.MIN_REFRESH_S + 5
+    # White has no view, so the view after it is a routine partial.
+    assert view.kind == "partial"
+    assert white_end + P.QUICK_REFRESH_S <= view.t0 <= white_end + P.QUICK_REFRESH_S + 5
     checks(h)
 
 
@@ -2751,7 +2768,8 @@ def test_a_wake_spends_its_floor_exemption_on_the_first_view_paint_only(tmp_path
     assert h.run() == 0
     assert [p.purpose for p in h.painted][:4] == ["routine", "strip", "page", "routine"]
     page, routine = h.painted[2], h.painted[3]
-    assert routine.t0 >= page.t1 + P.MIN_REFRESH_S
+    assert routine.kind == "partial"
+    assert routine.t0 >= page.t1 + P.QUICK_REFRESH_S
     checks(h)
 
 
@@ -2838,10 +2856,11 @@ def test_t14_the_batch_guard_turns_quick_refresh_off(tmp_path):
     ("fast", 3, [("strip", "partial"), ("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
     ("fast", 4, [("strip", "partial"), ("page", "fast"), ("prompt", "fast"), ("leave", "full")]),
     ("fast", 5, [("strip", "partial"), ("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
-    ("partial", 4, [("strip", "partial"), ("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
-    ("partial", 5, [("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
+    ("partial", P.FULL_EVERY - 1,
+     [("strip", "partial"), ("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
+    ("partial", P.FULL_EVERY, [("page", "full"), ("prompt", "fast"), ("leave", "fast")]),
 ])
-def test_t15_full_every_five_and_the_prompt_always_fast(tmp_path, counter, count, expected):
+def test_t15_full_every_and_the_prompt_always_fast(tmp_path, counter, count, expected):
     h = desk(tmp_path, keys=tap(400) + hold(420), until=460)
     h.at(390, (set_fast_count if counter == "fast" else set_partial_count)(h, count))
     assert h.run() == 0
@@ -2865,6 +2884,319 @@ def test_t16_the_23_hour_repaint_counts_from_the_last_full_refresh(tmp_path):
     assert (forced.purpose, forced.kind) == ("routine", "full")
     assert first.t1 + P.FORCE_REPAINT_S <= forced.t0 <= first.t1 + P.FORCE_REPAINT_S + 1
     assert forced.frame == view_frame("calendar")
+    checks(h)
+
+
+# ── routine partials, 30 s apart ─────────────────────────────────────────────
+
+def changing(server: Server) -> Server:
+    """`server`, with each view's frame new at every fetch (versions 1–15 in
+    turn, counted per view)."""
+    counts = collections.Counter()
+
+    def version(view, t):
+        counts[view] += 1
+        return counts[view] % 15 + 1
+    server.version = version
+    return server
+
+
+def routine_paints(h: Harness, view: str | None = None) -> list[Painted]:
+    return [p for p in h.painted if p.purpose == "routine"
+            and (view is None or what(p.frame) == f"view:{view}")]
+
+
+def test_a_day_of_routine_changes_is_partial_refreshes_with_no_flash(tmp_path):
+    h = desk(tmp_path, until=86_400,
+             server=changing(Server(refresh_s=P.clamp_refresh("30"))))
+    assert h.run() == 0
+    routine = routine_paints(h)
+    assert len(routine) > 1500
+    assert routine == h.painted         # no key, so nothing but the routine
+    drawn = h.panel.drawn
+    assert len(drawn) == len(routine)
+    partials = 0
+    for i, (p, (mode, old, new)) in enumerate(zip(routine, drawn)):
+        assert mode == p.kind and new == p.frame
+        if i == 0 or partials == P.FULL_EVERY:
+            assert p.kind == "full", (i, p)
+            partials = 0
+        else:
+            # A whole-frame partial over the previous frame, never a strip.
+            assert p.kind == "partial", (i, p)
+            assert old == drawn[i - 1][2]
+            partials += 1
+    assert h.panel.rows == [None] * sum(p.kind == "partial" for p in routine)
+    assert "fast" not in {p.kind for p in routine}
+
+
+@pytest.mark.parametrize("advised", ["0", "1", "30"])
+def test_no_routine_refresh_comes_inside_its_floor_whatever_is_advised(tmp_path, advised):
+    """A routine partial comes no sooner than 30 s after any refresh ends, and a
+    routine full or fast one (the idle return) no sooner than 180 s, the key's
+    refreshes included."""
+    keys = [k for t in (900, 1500, 2400) for k in tap(t)]
+    h = desk(tmp_path, keys=keys, until=4000, idle_s=60,
+             server=changing(Server(refresh_s=P.clamp_refresh(advised))))
+    assert h.run() == 0
+    kinds = {p.kind for p in routine_paints(h)}
+    assert {"full", "fast", "partial"} <= kinds
+    for prev, p in zip(h.painted, h.painted[1:]):
+        if p.purpose != "routine" or p.exempt:
+            continue
+        floor = P.QUICK_REFRESH_S if p.kind == "partial" else P.MIN_REFRESH_S
+        assert p.t0 >= prev.t1 + floor, (prev, p)
+    checks(h)
+
+
+@pytest.mark.parametrize("quick_off", ["refresh-full", "batch-guard"])
+def test_with_quick_refresh_off_every_refresh_is_full_and_180_s_apart(tmp_path, quick_off):
+    server = Server(refresh_s=P.clamp_refresh("30"))
+    server.version = lambda view, t: int(t // 600) % 15 + 1
+    kw = ({"refresh": "full"} if quick_off == "refresh-full"
+          else {"state": P.State(quick_disabled=True)})
+    h = desk(tmp_path, until=4000, server=server, **kw)
+    assert h.run() == 0
+    assert len(h.painted) >= 5
+    assert {p.kind for p in h.painted} == {"full"}
+    for prev, p in zip(h.painted, h.painted[1:]):
+        assert p.t0 >= prev.t1 + P.MIN_REFRESH_S
+    # The polls still come every 30 s while the frame stays the same.
+    views = [f.t for f in fetched(h, 0, screen=None, mode="habits")]
+    assert min(b - a for a, b in zip(views, views[1:])) < P.MIN_REFRESH_S
+    checks(h)
+
+
+def test_a_slow_routine_partial_turns_quick_refresh_off_and_the_next_waits_180_s(tmp_path):
+    clock = Clock(20.0)
+    h = desk(tmp_path, clock=clock, until=1000,
+             server=changing(Server(refresh_s=P.clamp_refresh("30"))),
+             panel=FakePanel(clock, refresh_s={"partial": 1.4}))
+    assert h.run() == 0
+    first, partial, after = routine_paints(h)[:3]
+    assert (first.kind, partial.kind, after.kind) == ("full", "partial", "full")
+    assert P.load_state(tmp_path).quick_disabled is True
+    assert after.t0 >= partial.t1 + P.MIN_REFRESH_S
+    assert {p.kind for p in h.painted[2:]} == {"full"}
+    checks(h)
+
+
+def _sampled(h: Harness, start: float, stop: float, step: float = 2.0) -> list:
+    """(t, healthy, next_poll) of the runner, every `step` s from start to stop."""
+    samples = []
+    for i in range(int((stop - start) / step)):
+        h.at(start + i * step, lambda: samples.append(
+            (h.clock.t, h.runner.healthy, h.runner.next_poll)))
+    return samples
+
+
+def test_the_full_refresh_after_ten_partials_waits_for_the_180_s_floor(tmp_path, caplog):
+    h = desk(tmp_path, until=1000, server=changing(Server(refresh_s=P.clamp_refresh("30"))))
+    samples = _sampled(h, 300, 1000)
+    with caplog.at_level(logging.INFO):
+        assert h.run() == 0
+    routine = routine_paints(h)
+    assert [p.kind for p in routine[:12]] == ["full"] + ["partial"] * P.FULL_EVERY + ["full"]
+    tenth, full = routine[P.FULL_EVERY], routine[P.FULL_EVERY + 1]
+    between = [f for f in fetched(h, tenth.t1, screen=None) if f.t < full.t0]
+    assert len(between) == 2        # deferred once, then fetched at the floor
+    deferred, again = between
+    assert deferred.t == pytest.approx(tenth.t1 + P.QUICK_REFRESH_S, abs=0.01)
+    assert again.t == pytest.approx(tenth.t1 + P.MIN_REFRESH_S, abs=0.01)
+    assert full.t0 >= tenth.t1 + P.MIN_REFRESH_S
+    waits = [r for r in caplog.records if "for the 180 s floor" in r.getMessage()]
+    assert len(waits) == 1 and waits[0].levelno == logging.INFO
+    assert waits[0].getMessage().startswith("a full refresh is due; it waits ")
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    waiting = [s for s in samples if deferred.t < s[0] < again.t]
+    assert waiting
+    assert all(healthy and next_poll == tenth.t1 + P.MIN_REFRESH_S
+               for _, healthy, next_poll in waiting)
+    checks(h)
+
+
+def test_the_23_hour_repaint_due_inside_the_floor_is_fetched_once_at_it(tmp_path, caplog):
+    h = desk(tmp_path, until=1200, server=changing(Server(refresh_s=P.clamp_refresh("30"))))
+
+    def due():
+        # The last full refresh 23 hours ago: the repaint is due from now.
+        h.runner.state = dataclasses.replace(
+            h.runner.state, full_end_bt=h.clock.t - P.FORCE_REPAINT_S, full_wall=None)
+    h.at(400, due)
+    with caplog.at_level(logging.INFO):
+        assert h.run() == 0
+    before = [p for p in h.painted if p.t1 <= 400][-1]
+    assert before.kind == "partial" and 400 - before.t1 < P.QUICK_REFRESH_S
+    forced = next(p for p in h.painted if p.t0 > 400)
+    assert forced.kind == "full"
+    assert forced.t0 >= before.t1 + P.MIN_REFRESH_S
+    between = [f for f in fetched(h, 400, screen=None) if f.t < forced.t0]
+    assert len(between) == 2        # deferred once, then fetched at the floor
+    assert between[1].t == pytest.approx(before.t1 + P.MIN_REFRESH_S, abs=0.01)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    checks(h)
+
+
+def test_a_routine_partial_on_the_desk_face_sends_the_whole_frame(tmp_path):
+    h = desk(tmp_path, until=1000,
+             server=changing(Server(desk=True, refresh_s=P.clamp_refresh("30"))))
+    assert h.run() == 0
+    partials = [p for p in routine_paints(h) if p.kind == "partial"]
+    assert len(partials) >= 5
+    assert h.runner.glass_strip == DESK_STRIP       # the frame carries a tab strip
+    assert h.panel.rows == [None] * len(partials)
+    checks(h)
+
+
+def test_a_restart_after_a_routine_partial_paints_in_full_after_180_s(tmp_path):
+    clock = Clock(20.0)
+    server = changing(Server(refresh_s=P.clamp_refresh("30")))
+    h1 = desk(tmp_path, clock=clock, until=245, server=server)
+    assert h1.run() == 0
+    partial = h1.painted[-1]
+    assert (partial.purpose, partial.kind) == ("routine", "partial")
+    h2 = desk(tmp_path, clock=clock, until=800, server=server)
+    assert h2.run() == 0
+    first = h2.painted[0]
+    assert (first.purpose, first.kind) == ("routine", "full")
+    assert first.t0 >= partial.t1 + P.MIN_REFRESH_S
+    checks(h1, h2)
+
+
+def test_the_idle_return_is_fast_after_the_180_s_floor_and_not_starved(tmp_path):
+    """The page's own partials, 30 s apart, never hold the idle return off."""
+    h = desk(tmp_path, keys=tap(400), until=1200, idle_s=60,
+             server=changing(Server(refresh_s=P.clamp_refresh("30"))))
+    assert h.run() == 0
+    page = next(p for p in h.painted if p.purpose == "page")
+    assert what(page.frame) == "view:now"
+    back = next(p for p in routine_paints(h, "habits") if p.t0 > page.t0)
+    on_page = [p for p in routine_paints(h, "now") if page.t0 < p.t0 < back.t0]
+    assert on_page and {p.kind for p in on_page} == {"partial"}
+    assert back.kind in ("fast", "full")
+    prev = h.painted[h.painted.index(back) - 1]
+    assert back.t0 >= prev.t1 + P.MIN_REFRESH_S
+    last_tap = max(t for t, v in h.keys if v == 0)
+    assert back.t0 <= last_tap + 60 + P.MIN_REFRESH_S + P.QUICK_REFRESH_S + 1
+    # Once the idle time has passed, the page is not painted again: the idle
+    # return waits for the 180 s floor, and a partial would move it on.
+    assert not [p for p in routine_paints(h, "now") if p.t0 >= last_tap + 60]
+    after = next(p for p in routine_paints(h, "habits") if p.t0 > back.t0)
+    assert after.kind == "partial"
+    checks(h)
+
+
+def test_a_tap_while_the_idle_return_waits_steps_from_the_page_on_the_glass(tmp_path):
+    """The idle time has passed and the 180 s floor has not: the Ui still names
+    the page on the glass, so a tap does what it does with the idle return off."""
+    runs = {}
+    for idle_s in (0, 60):
+        (tmp_path / str(idle_s)).mkdir()
+        # The second tap's own idle time is 580.12, after the run ends.
+        h = desk(tmp_path / str(idle_s), keys=tap(400) + tap(520), until=575,
+                 idle_s=idle_s)
+        assert h.run() == 0
+        checks(h)
+        runs[idle_s] = h
+    off, on = runs[0], runs[60]
+    page = next(p for p in on.painted if p.purpose == "page")
+    assert what(page.frame) == "view:now"
+    assert 400.12 + 60 < 520 < page.t1 + P.MIN_REFRESH_S
+    assert [(p.purpose, p.kind, p.frame) for p in on.painted] == [
+        (p.purpose, p.kind, p.frame) for p in off.painted]
+    assert key_paints(on) == [("strip", "partial"), ("page", "fast")] * 2
+    strip = [p for p in on.painted if p.purpose == "strip"][1]
+    assert strip.frame == page_of("now") + strip_of("calendar")
+    assert what(on.painted[-1].frame) == "view:calendar"
+    assert on.runner.ui.view == "calendar"
+    assert not [p for p in on.painted if what(p.frame) == "view:habits" and p.t0 > page.t0]
+
+
+def test_the_views_going_off_under_a_page_is_a_fast_paint_then_partials(tmp_path):
+    server = changing(Server(refresh_s=P.clamp_refresh("30")))
+    h = desk(tmp_path, keys=tap(400), until=1200, server=server)
+    h.at(450, lambda: setattr(server, "switchable", False))
+    assert h.run() == 0
+    page = next(p for p in h.painted if p.purpose == "page")
+    assert what(page.frame) == "view:now"
+    legacy = [p for p in routine_paints(h) if what(p.frame) == "legacy"]
+    assert len(legacy) >= 2
+    assert legacy[0].kind == "fast"
+    assert legacy[0].t0 >= h.painted[h.painted.index(legacy[0]) - 1].t1 + P.MIN_REFRESH_S
+    assert legacy[1].kind == "partial"
+    assert h.runner.views is False
+    checks(h)
+
+
+def test_a_page_the_key_did_not_draw_is_a_fast_routine_paint_at_the_floor(tmp_path):
+    server = Server(refresh_s=P.clamp_refresh("30"))
+    server.down = [(401.0, 411.0)]                  # the page's fetch fails
+    h = desk(tmp_path, keys=tap(400), until=900, server=server)
+    assert h.run() == 0
+    strip = next(p for p in h.painted if p.purpose == "strip")
+    assert not [p for p in h.painted if p.purpose == "page"]
+    routine = next(p for p in routine_paints(h, "now") if p.t0 > strip.t0)
+    assert routine.kind in ("fast", "full")
+    assert routine.t0 >= strip.t1 + P.MIN_REFRESH_S
+    checks(h)
+
+
+def test_a_page_owed_across_a_timed_out_prompt_is_a_fast_routine_paint(tmp_path):
+    """The prompt's way back restores the strip partial's picture, page and all;
+    the routine then draws the new page fast, as a view change."""
+    h = desk(tmp_path, keys=tap(400) + hold(400.3), until=900,
+             server=Server(refresh_s=P.clamp_refresh("30")))
+    h.at(390, set_tokens(h, 2))
+    assert h.run() == 0
+    assert key_paints(h, 390)[:3] == [("strip", "partial"), ("prompt", "fast"),
+                                      ("leave", "fast")]
+    strip, leave = h.painted[1], h.painted[3]
+    assert leave.frame == strip.frame
+    routine = next(p for p in routine_paints(h, "now") if p.t0 > leave.t0)
+    assert routine.kind in ("fast", "full")
+    assert routine.t0 >= leave.t1 + P.MIN_REFRESH_S
+    checks(h)
+
+
+def test_a_view_fetch_that_finds_the_glass_s_picture_records_its_view(tmp_path):
+    """Desk key comes on over the stored view's frame, whose bytes the view
+    fetch finds on the glass: the glass now shows that view's page, so a page
+    the key then does not draw is a view change, painted fast."""
+    server = Server(switchable=False, desk=True, refresh_s=300)
+    server.down = [(1500.0, 1510.0)]                # the page's fetch fails
+    h = desk(tmp_path, keys=tap(1500), until=2400, server=server)
+    h.at(300, lambda: setattr(server, "switchable", True))
+    assert h.run() == 0
+    # The stored view without Desk key, then with it: the same bytes as the view's.
+    assert [p.frame for p in h.painted if p.t0 < 1500] == [
+        desk_frame("habits", alone=True), desk_frame("habits")]
+    on = next(f for f in h.requests if f.mode is not None and f.t > 300)
+    assert on.t < 1500 and not [p for p in h.painted if on.t <= p.t0 < 1500]
+    assert h.runner.views is True
+    assert not [p for p in h.painted if p.purpose == "page"]
+    routine = next(p for p in h.painted if p.purpose == "routine" and p.t0 > 1500)
+    assert routine.frame == desk_frame("now")
+    assert routine.kind == "fast"
+    checks(h)
+
+
+def test_a_key_page_that_finds_the_glass_s_picture_records_its_view(tmp_path):
+    """A tap whose page fetch returns the glass's own bytes paints nothing, and
+    the glass then shows that view's page: its next change is a partial."""
+    mixed = page_of("habits") + strip_of("now")     # the strip partial's picture
+    server = Scripted(lambda t, mode, screen:
+                      P.Frame(mixed, tag(mixed), 30, strip=STRIP, mode="now")
+                      if mode == "now" and screen is None and t < 410 else None,
+                      refresh_s=P.clamp_refresh("30"))
+    server.version = lambda view, t: 2 if t >= 410 else 1
+    h = desk(tmp_path, keys=tap(400), until=900, server=server)
+    assert h.run() == 0
+    assert key_paints(h, 390)[0] == ("strip", "partial")
+    assert h.painted[1].frame == mixed
+    assert not [p for p in h.painted if p.purpose == "page"]
+    routine = next(p for p in routine_paints(h, "now") if p.t0 > 400)
+    assert routine.frame == view_frame("now", 2)
+    assert routine.kind == "partial"
     checks(h)
 
 
@@ -2966,7 +3298,11 @@ def test_a_failed_key_page_keeps_the_earlier_routine_fetch(tmp_path):
     [strip] = [p for p in h.painted if p.purpose == "strip"]
     page, routine = [f for f in fetched(h, 370) if f.screen is None][:2]
     assert 370 <= page.t < 375 and page.mode == "now"
-    assert routine.t == pytest.approx(strip.t1 + P.MIN_REFRESH_S, abs=0.5)
+    assert routine.t == pytest.approx(strip.t1 + P.QUICK_REFRESH_S, abs=0.5)
+    # The page changes the view, so it waits for the 180 s floor, and is fast.
+    [paint] = [p for p in h.painted if p.purpose == "routine" and p.t0 > 370]
+    assert paint.kind == "fast"
+    assert paint.t0 == pytest.approx(strip.t1 + P.MIN_REFRESH_S, abs=0.5)
     checks(h)
 
 
@@ -3910,16 +4246,18 @@ def test_views_off_is_not_taken_for_a_face_refusal(tmp_path):
     assert h.runner.face_on is True and h.runner.views is False
 
 
-def test_the_strip_is_allowed_until_the_fifth_and_the_fifth_page_is_full(tmp_path):
+def test_the_strip_is_allowed_until_the_last_and_its_page_is_full(tmp_path):
     keys = [k for i in range(6) for k in tap(400 + 30 * i)]
     h = desk(tmp_path, keys=keys, until=600)
+    # Five partials short of FULL_EVERY, so the fifth tap's strip is the last.
+    h.at(390, set_partial_count(h, P.FULL_EVERY - 5))
     assert h.run() == 0
     assert key_paints(h) == [("strip", "partial"), ("page", "fast")] * 4 + [
         ("strip", "partial"), ("page", "full"), ("strip", "partial"), ("page", "fast")]
     checks(h)
 
 
-def test_no_strip_once_five_partials_and_the_page_is_full(tmp_path):
+def test_no_strip_once_full_every_partials_and_the_page_is_full(tmp_path):
     h = desk(tmp_path, keys=tap(400), until=430)
     h.at(390, set_partial_count(h, P.FULL_EVERY))
     assert h.run() == 0

@@ -198,7 +198,7 @@ describe('Displays under Field notes', () => {
 
   it('keeps the e-ink damage warning, the URL privacy note, the rotate note and the size alert', async () => {
     await open()
-    expect(screen.getByText(/E-ink panels can be damaged/)).toBeInTheDocument()
+    expect(screen.getByText(/e-ink panels can be damaged/i)).toBeInTheDocument()
     expect(screen.getByText(/Anyone with this URL can see/)).toBeInTheDocument()
     expect(screen.getByText(/A new URL keeps this display’s settings/)).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(/Too small for a month/)

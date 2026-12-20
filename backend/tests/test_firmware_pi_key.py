@@ -132,9 +132,10 @@ def test_power_off_ignores_the_new_settings(monkeypatch, guarded_main):
 
 
 def test_the_glass_constants_are_pinned():
+    assert (P.MIN_REFRESH_S, P.QUICK_REFRESH_S) == (180, 30)
     assert (P.FULL_EVERY, P.FAST_EVERY, P.COALESCE_S, P.STRIP_READ_S, P.FORCE_REPAINT_S,
             P.FORCE_REPAINT_DAY_S, P.DAY_SLACK_S, P.KEY_BURST, P.KEY_REFILL_S, P.FACE) == (
-            5, 5, 1.5, 0.5, 82_800, 90_000, 30, 12, 50, "desk")
+            10, 5, 1.5, 0.5, 82_800, 90_000, 30, 12, 50, "desk")
 
 
 # ── the fetch contract ───────────────────────────────────────────────────────
@@ -1267,6 +1268,21 @@ def test_every_key_event_restarts_the_idle_time():
     assert ui.last_key == 23.0
     assert tick(ui, 82.9) == []
     assert tick(ui, 83.0) == [P.Idle()]
+
+
+def test_the_idle_return_comes_at_its_own_deadline_despite_float_rounding():
+    """tick() and next_deadline() agree to the last bit: the loop wakes at the
+    deadline, so a tick that said "not yet" there would spin."""
+    ui = P.Ui("calendar", 0.0, 60)
+    ui.last_key = 244.69999999999996
+    assert tick(ui, 250.0) == []        # the floor passed, the gate open
+    deadline = ui._idle_deadline()
+    assert deadline == ui.next_deadline(False) == 304.69999999999993
+    assert deadline - ui.last_key < 60  # where `now - last_key >= idle_s` says not yet
+    assert not ui.idle_due(250.0)
+    assert ui.idle_due(deadline)
+    assert tick(ui, deadline) == [P.Idle()]
+    assert ui.view == P.TODAY
 
 
 def test_no_idle_return_when_it_is_off():

@@ -587,7 +587,7 @@ class CreateDisplay(BaseModel):
     lists: list[Id] = Field(default_factory=list, max_length=64)
     hide_done_habits: bool = True
     hide_done_tasks: bool = True
-    refresh_seconds: int = Field(default=300, ge=60, le=86_400)
+    refresh_seconds: int = Field(default=300, ge=30, le=86_400)
     # The panel's own pixels, for the server-rendered image. Null is "the
     # request will say", which is what a browser page never needs to.
     panel_width: int | None = Field(default=None, ge=100, le=4096)
@@ -607,7 +607,7 @@ class EditDisplay(BaseModel):
     lists: list[Id] | None = Field(default=None, max_length=64)
     hide_done_habits: bool | None = None
     hide_done_tasks: bool | None = None
-    refresh_seconds: int | None = Field(default=None, ge=60, le=86_400)
+    refresh_seconds: int | None = Field(default=None, ge=30, le=86_400)
     # `ge=0` with 0 as the CLEAR, not the -1 sentinel the estimates use. Zero is
     # not a real panel size — the service floors a real one at 100 — so it can
     # carry the clear here without the ambiguity that made -1 necessary for a
@@ -3095,11 +3095,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #
     # Its own limiter, sized for what a display actually does. A screen polls on
     # a timer forever — that is its whole behaviour — so it must never be able
-    # to lock itself out. The worst case is the COLOUR floor of 60s, since an
-    # eink display cannot be set below 180: ten colour displays behind one NAT
-    # address spend 50 requests in a five-minute window against a 300 ceiling,
-    # and each may send a HEAD before its GET, which doubles it to 100. Still
-    # a third of the ceiling.
+    # to lock itself out. The worst case is the EINK floor of 30s (a colour
+    # display cannot be set below 60): ten eink displays behind one NAT address
+    # spend 100 requests in a five-minute window against a 300 ceiling, and each
+    # may send a HEAD before its GET, which doubles it to 200. Still two thirds
+    # of the ceiling.
     display_limiter = RateLimiter(max_fails=300, window_s=300, lockout_s=300)
 
     def _display_throttle(request: Request) -> None:
@@ -3387,11 +3387,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 face=face, drawing=drawing)
             # `raw` is a one-bit framebuffer, which is to say an e-ink panel is
             # asking — whatever the display happens to be CONFIGURED as. The stored
-            # interval is floored by the palette, so a display left on the default
-            # `color` was advising 60 seconds to glass Waveshare rate at 180 and
-            # document as damaged beyond repair below it. The firmware carries its
-            # own floor precisely because this header is advisory, but a server that
-            # advises a number it knows to be unsafe is not much of a defence.
+            # interval is floored by the palette, and `raw` is never advised below
+            # the e-ink floor (30 s), so this header is 30 or more, not 180: the
+            # desk unit's client paints routine changes as partial refreshes that
+            # far apart. Each client carries its own floors precisely because this
+            # header is advisory: the desk unit's keeps 180 s before any full or
+            # fast refresh, and the Pico's 180 s whatever it is told.
             seconds = frame["display"]["refresh_seconds"]
             if fmt == "raw":
                 seconds = max(seconds, SmylteService._REFRESH_MIN_EINK_S)

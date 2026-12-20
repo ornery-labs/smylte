@@ -30,15 +30,17 @@ import { CheckInk } from './Marks'
 
 // What a display may be set to refresh at, by palette.
 //
-// An e-ink panel is not offered a minute, and that is its GLASS talking rather
-// than our taste: Waveshare's documentation for these screens says to refresh no
-// more often than every 180 seconds and to sleep the panel in between, or it is
+// E-ink is offered 30 seconds for the desk unit, whose client paints routine
+// changes as partial refreshes (no flash) and keeps 180 seconds before any full
+// one. Other e-ink panels should stay at 3 minutes or more, which the hint
+// says: Waveshare's documentation for these screens says to refresh no more
+// often than every 180 seconds and to sleep the panel in between, or it is
 // damaged beyond repair. A colour display — an old tablet, an LCD — has none of
-// that and keeps the minute. The server enforces the same two floors; this is
-// only what the control offers.
+// that and keeps the minute. The server enforces the same floors; this is only
+// what the control offers.
 const REFRESH_CHOICES = {
   color: [60, 300, 900, 3600],
-  eink: [180, 300, 900, 3600],
+  eink: [30, 180, 300, 900, 3600],
 } as const
 const ROTATIONS = [0, 90, 180, 270] as const
 
@@ -413,9 +415,10 @@ export function DisplaysSection(
                         const next = choices[(i + 1) % choices.length]
                         void patch(d.token, { refresh_seconds: next })
                       }}>
-                      {/* A value outside the four choices can only come from
-                          the API, and it is shown as a plain number of seconds
-                          rather than as a missing catalogue key. */}
+                      {/* A value outside the choices comes from the API, or
+                          from an e-ink display at 3 minutes switched to colour,
+                          which keeps its interval. It is shown as a plain number
+                          of seconds rather than as a missing catalogue key. */}
                       {(REFRESH_CHOICES[d.palette] as readonly number[])
                         .includes(d.refresh_seconds)
                         ? tr(`disp.refresh.${d.refresh_seconds}`)

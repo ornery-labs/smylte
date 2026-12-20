@@ -129,7 +129,7 @@ Lines Field notes keeps, although a strict reading of "name things, do not expla
 | `settings.archived.hint` | Archived calendars are hidden in Smylte only. They stay on the server and in your other apps. |
 | `shares.rotateHint` | Keeps these settings. The old link stops working at once. |
 | `disp.rotateHint` | A new URL keeps this display’s settings. Point the screen at it afterwards. |
-| `disp.refreshEinkHint` | E-ink panels can be damaged by refreshing more often than every 3 minutes. |
+| `disp.refreshEinkHint` | “Every 30 seconds” is for the desk unit, which can update without a full refresh. Other e-ink panels can be damaged by refreshing more often than every 3 minutes. |
 | `mail.imap.rebind` | Changing the host, port, encryption, certificate or username clears the saved password. |
 | `mail.enabled.hint` | The first check reads the last {days} days. Set up the sender lists first, because skipped mail isn’t read again. |
 | `mail.secret.hint` | Not shown again after saving. |

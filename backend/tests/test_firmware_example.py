@@ -130,8 +130,11 @@ def test_the_example_names_the_format_the_server_says_it_sends(constants: dict):
 def test_the_device_floor_is_never_below_the_servers(constants: dict):
     """`X-Display-Refresh-Seconds` is advisory — nothing enforces it on a
     device — so the firmware carries its own floor, and that floor may never be
-    laxer than the one the server would apply to an e-ink panel."""
+    laxer than the one the server would apply to an e-ink panel. The Pico does
+    only full refreshes, so it keeps Waveshare's 180 s whatever the server
+    allows the desk unit."""
     assert constants["MIN_REFRESH_S"] >= SmylteService._REFRESH_MIN_EINK_S
+    assert constants["MIN_REFRESH_S"] == 180
 
 
 def test_the_example_reads_every_header_the_route_actually_sets(constants: dict, tmp_path):
@@ -305,8 +308,10 @@ def test_the_raw_route_never_advises_an_interval_the_glass_forbids(constants, tm
     """`raw` IS an e-ink request, whatever the display is configured as.
 
     The stored floor is keyed on the palette, and the schema defaults it to
-    `color` — so a panel fetching `.bin` was being advised 60 seconds for glass
-    rated at 180 and documented as damaged beyond repair below it.
+    `color` — so `.bin` is held to the e-ink floor too, whatever the display is
+    set to. That floor (30 s) is what the desk unit's client can honour, with
+    partial refreshes; the Pico refreshes in full and keeps its own 180 s
+    whatever it is advised.
     """
     with TestClient(create_app(_api_settings(tmp_path))) as c:
         c.post("/api/login", json={"username": "admin", "password": "testpass123"})
@@ -322,7 +327,7 @@ def test_the_raw_route_never_advises_an_interval_the_glass_forbids(constants, tm
         assert int(raw.headers["X-Display-Refresh-Seconds"]) >= SmylteService._REFRESH_MIN_EINK_S
         # And the firmware would not go below its own floor anyway — the header
         # is advice, which is exactly why it must not be bad advice.
-        assert constants["MIN_REFRESH_S"] >= SmylteService._REFRESH_MIN_EINK_S
+        assert constants["MIN_REFRESH_S"] == 180
 
 
 def test_the_example_verifies_tls_when_it_is_given_a_ca_and_says_so_when_it_is_not(

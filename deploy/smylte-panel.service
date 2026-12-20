@@ -14,7 +14,8 @@
 #
 # ── Identity and code ────────────────────────────────────────────────────────
 # DynamicUser, not the server's user. The panel can be damaged by refreshing
-# too often or being left powered, and the 180 s floor lives in this process.
+# too often or being left powered, and the refresh floors (180 s, 30 s for a
+# routine partial) live in this process.
 # smylted is internet-reachable through the tunnel; run under its uid, a
 # compromise of it could signal or rewrite this process. A dynamic user shares
 # nothing with it, and the code it runs is root-owned and outside /home.
